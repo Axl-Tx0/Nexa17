@@ -1,0 +1,23 @@
+package com.example.ui.theme
+
+import androidx.compose.ui.graphics.Color
+
+// NEXA17 Official Palette: Deep Black, Electric Blue, Bright Cyan, Crisp White
+val NexaVoidBlack = Color(0xFF030509)
+val NexaDeepBlack = Color(0xFF070B13)
+val NexaSurfaceDark = Color(0xFF0E1422)
+val NexaSurfaceElevated = Color(0xFF151E30)
+val NexaSurfaceBorder = Color(0xFF22304C)
+
+val NexaElectricBlue = Color(0xFF007BFF)
+val NexaElectricBlueDark = Color(0xFF004ECC)
+val NexaBrightCyan = Color(0xFF38BDF8)
+val NexaNeonCyan = Color(0xFF00E5FF)
+
+val NexaPureWhite = Color(0xFFF8FAFC)
+val NexaIceGray = Color(0xFFA3B4CE)
+val NexaMutedSlate = Color(0xFF64748B)
+
+val NexaSuccessGreen = Color(0xFF10B981)
+val NexaWarningAmber = Color(0xFFF59E0B)
+val NexaErrorRed = Color(0xFFEF4444)

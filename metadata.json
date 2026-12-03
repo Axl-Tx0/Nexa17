@@ -1,0 +1,6 @@
+{
+  "name": "NEXA17",
+  "description": "Aplicación Android profesional para crear videos musicales con letras sincronizadas automáticamente, editor avanzado y exportación MP4 HD/Full HD.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

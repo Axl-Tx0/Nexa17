@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">NEXA17</string>
+    <string name="app_slogan">CREATE · SYNC · EXPORT</string>
+    <string name="cd_nexa_logo">Logotipo oficial de NEXA17</string>
+    <string name="cd_back">Volver atrás</string>
+    <string name="cd_play_pause">Reproducir o pausar</string>
+    <string name="nav_home">Inicio</string>
+    <string name="nav_projects">Proyectos</string>
+    <string name="nav_downloads">Offline</string>
+    <string name="nav_settings">Ajustes</string>
+</resources>
