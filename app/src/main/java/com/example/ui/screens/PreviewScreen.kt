@@ -18,11 +18,13 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Forward5
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay5
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -47,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import com.example.domain.model.AspectRatioFormat
 import com.example.domain.model.SubtitlePreset
 import com.example.domain.model.SubtitleStyle
+import com.example.domain.model.VideoFitMode
 import com.example.domain.model.VideoProject
 import com.example.engine.sync.SyncValidator
 import com.example.ui.components.NexaCard
@@ -68,21 +71,26 @@ import com.example.ui.theme.NexaVoidBlack
 @Composable
 fun PreviewScreen(
     project: VideoProject,
+    showWatermark: Boolean = false,
     onBack: () -> Unit,
     onStepNavigate: (Int) -> Unit,
     onApplyPreset: (SubtitlePreset) -> Unit,
     onUpdateStyle: ((SubtitleStyle) -> SubtitleStyle) -> Unit,
     onUpdateAspectRatio: (AspectRatioFormat) -> Unit,
+    onUpdateVideoFitMode: (VideoFitMode) -> Unit = {},
     favoriteStyleIds: List<String> = emptyList(),
     recentStyleIds: List<String> = emptyList(),
     onToggleFavoriteStyle: (String) -> Unit = {},
     onRecordRecentStyle: (String) -> Unit = {},
+    autoSaveEnabled: Boolean = true,
+    onManualSave: () -> Unit = {},
     onProceedToExport: () -> Unit
 ) {
     var currentPosMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(project.effectiveDurationMs) }
     var isPlaying by remember { mutableStateOf(false) }
     var showInlineStyleEditor by remember { mutableStateOf(false) }
+    var showSafeZones by remember { mutableStateOf(false) }
 
     val playerController = rememberNexaDualPlayer(
         videoUri = project.videoUri,
@@ -90,6 +98,9 @@ fun PreviewScreen(
         useOriginalAudio = project.useOriginalAudio,
         clipStartMs = if (project.isTrimmed) project.resolvedTrimStartMs else 0L,
         clipEndMs = if (project.isTrimmed) project.resolvedTrimEndMs else 0L,
+        audioVolume = project.audioVolumePercent,
+        audioFadeInMs = project.audioFadeInMs,
+        audioFadeOutMs = project.audioFadeOutMs,
         onPositionUpdate = { pos, dur, playing ->
             currentPosMs = pos
             if (dur > 0L) durationMs = dur
@@ -113,6 +124,28 @@ fun PreviewScreen(
                     onBack()
                 },
                 actions = {
+                    if (!autoSaveEnabled) {
+                        IconButton(
+                            onClick = onManualSave,
+                            modifier = Modifier.testTag("preview_manual_save_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Save,
+                                contentDescription = "Guardar proyecto",
+                                tint = NexaBrightCyan
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = { showSafeZones = !showSafeZones },
+                        modifier = Modifier.testTag("preview_toggle_safe_zones")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CropFree,
+                            contentDescription = "Mostrar zonas seguras sociales",
+                            tint = if (showSafeZones) NexaBrightCyan else NexaPureWhite
+                        )
+                    }
                     IconButton(
                         onClick = { showInlineStyleEditor = !showInlineStyleEditor },
                         modifier = Modifier.testTag("preview_toggle_style_editor")
@@ -149,8 +182,9 @@ fun PreviewScreen(
 
             // WYSIWYG Live Video + Synchronized Lyrics Stage
             item {
-                Box(
-                    contentAlignment = Alignment.Center,
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     val stageWidthLimit = when (project.aspectRatio) {
@@ -167,10 +201,54 @@ fun PreviewScreen(
                         style = project.subtitleStyle,
                         showLyrics = true,
                         backgroundImageUri = project.backgroundImageUri,
+                        fitMode = project.videoFitMode,
+                        sourceVideoUri = project.videoUri,
+                        showWatermark = showWatermark,
+                        showSafeZones = showSafeZones,
+                        onDragVerticalOffset = { yPct ->
+                            onUpdateStyle { it.copy(verticalOffsetPercent = yPct) }
+                        },
                         modifier = Modifier
                             .widthIn(max = stageWidthLimit)
                             .fillMaxWidth()
                             .testTag("preview_video_stage")
+                    )
+                    if (project.videoUri != null) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(top = 4.dp)
+                        ) {
+                            VideoFitMode.entries.forEach { mode ->
+                                val active = project.videoFitMode == mode
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (active) NexaElectricBlue.copy(alpha = 0.28f) else NexaSurfaceElevated,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (active) NexaBrightCyan else NexaSurfaceBorder
+                                    ),
+                                    onClick = { onUpdateVideoFitMode(mode) },
+                                    modifier = Modifier.testTag("preview_fit_${mode.name}")
+                                ) {
+                                    Text(
+                                        text = mode.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (active) NexaBrightCyan else NexaIceGray,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Text(
+                        text = if (showSafeZones) {
+                            "Guía TikTok/Reels activa · Arrastra el video arriba/abajo para mover la letra"
+                        } else {
+                            "Desliza verticalmente sobre el video para ajustar altura de subtítulos"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (showSafeZones) NexaBrightCyan else NexaIceGray.copy(alpha = 0.72f)
                     )
                 }
             }
@@ -308,9 +386,12 @@ fun PreviewScreen(
                     SubtitleStyleEditorCard(
                         style = project.subtitleStyle,
                         aspectRatio = project.aspectRatio,
+                        videoFitMode = project.videoFitMode,
+                        hasVideo = project.videoUri != null,
                         onApplyPreset = onApplyPreset,
                         onUpdateStyle = onUpdateStyle,
                         onUpdateAspectRatio = onUpdateAspectRatio,
+                        onUpdateVideoFitMode = onUpdateVideoFitMode,
                         favoriteStyleIds = favoriteStyleIds,
                         recentStyleIds = recentStyleIds,
                         onToggleFavoriteStyle = onToggleFavoriteStyle,

@@ -133,6 +133,27 @@ object AudioTrackExtractor {
         )
     }
 
+    /**
+     * Extracts a compact mono 16-bit WAV slice strictly for [chunkStartMs, chunkEndMs],
+     * used for long-song (4–6+ minute) chunked Gemini alignment without token truncation.
+     */
+    suspend fun extractAudioChunkWav(
+        context: Context,
+        sourceUri: Uri,
+        chunkStartMs: Long,
+        chunkEndMs: Long,
+        targetSampleRate: Int = 16_000
+    ): ExtractedAudioPayload? = withContext(Dispatchers.IO) {
+        if (chunkEndMs <= chunkStartMs) return@withContext null
+        decodeToMonoWav(
+            context = context,
+            sourceUri = sourceUri,
+            trimStartMs = chunkStartMs,
+            trimEndMs = chunkEndMs,
+            targetSampleRate = targetSampleRate
+        )
+    }
+
     private fun decodeToMonoWav(
         context: Context,
         sourceUri: Uri,

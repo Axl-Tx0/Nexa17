@@ -195,23 +195,26 @@ class OfflineVocalAligner(private val context: Context) {
                     outIdx >= 0 -> {
                         val outBuf = codec.getOutputBuffer(outIdx)
                         val ptsUs = bufferInfo.presentationTimeUs
-                        if (outBuf != null && bufferInfo.size > 0 && ptsUs + 100_000L >= startUs && ptsUs <= endUs) {
+                        if (outBuf != null && bufferInfo.size > 0) {
                             outBuf.position(bufferInfo.offset)
                             outBuf.limit(bufferInfo.offset + bufferInfo.size)
                             val shortBuf = outBuf.slice().order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
                             val totalShorts = shortBuf.remaining()
                             val ch = channelCount.coerceAtLeast(1)
+                            val frameCount = totalShorts / ch
+                            val frameDurUs = 1_000_000.0 / sampleRate.coerceAtLeast(8_000).toDouble()
                             val hpAlpha = 0.94f
                             val lpAlpha = 0.35f
 
-                            var idx = 0
-                            while (idx + ch <= totalShorts) {
+                            for (f in 0 until frameCount) {
+                                val samplePtsUs = ptsUs + (f * frameDurUs).toLong()
+                                if (samplePtsUs < startUs || samplePtsUs > endUs) continue
                                 var mono = 0f
+                                val base = f * ch
                                 for (c in 0 until ch) {
-                                    mono += shortBuf.get(idx + c) / 32768f
+                                    mono += shortBuf.get(base + c) / 32768f
                                 }
                                 mono /= ch
-                                idx += ch
 
                                 // Vocal band-pass approximation
                                 val hp = hpAlpha * (hpPrevOut + mono - hpPrevIn)

@@ -24,6 +24,7 @@ class SettingsDataStore(private val context: Context) {
         val CUSTOM_SERVER_URL = stringPreferencesKey("custom_server_url")
         val FAVORITE_STYLE_IDS = stringPreferencesKey("favorite_style_ids")
         val RECENT_STYLE_IDS = stringPreferencesKey("recent_style_ids")
+        val GITHUB_REPO_SLUG = stringPreferencesKey("github_repo_slug")
     }
 
     private fun decodeIdList(raw: String?): List<String> =
@@ -53,7 +54,8 @@ class SettingsDataStore(private val context: Context) {
             autoSaveEnabled = prefs[Keys.AUTO_SAVE] ?: true,
             customAlignmentServerUrl = prefs[Keys.CUSTOM_SERVER_URL].orEmpty(),
             favoriteStyleIds = decodeIdList(prefs[Keys.FAVORITE_STYLE_IDS]),
-            recentStyleIds = decodeIdList(prefs[Keys.RECENT_STYLE_IDS])
+            recentStyleIds = decodeIdList(prefs[Keys.RECENT_STYLE_IDS]),
+            githubRepoSlug = prefs[Keys.GITHUB_REPO_SLUG].orEmpty()
         )
     }
 
@@ -72,7 +74,8 @@ class SettingsDataStore(private val context: Context) {
                 autoSaveEnabled = prefs[Keys.AUTO_SAVE] ?: true,
                 customAlignmentServerUrl = prefs[Keys.CUSTOM_SERVER_URL].orEmpty(),
                 favoriteStyleIds = decodeIdList(prefs[Keys.FAVORITE_STYLE_IDS]),
-                recentStyleIds = decodeIdList(prefs[Keys.RECENT_STYLE_IDS])
+                recentStyleIds = decodeIdList(prefs[Keys.RECENT_STYLE_IDS]),
+                githubRepoSlug = prefs[Keys.GITHUB_REPO_SLUG].orEmpty()
             )
             val updated = transform(current)
             prefs[Keys.SYNC_PREF] = updated.syncPreference.name
@@ -82,6 +85,7 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.CUSTOM_SERVER_URL] = updated.customAlignmentServerUrl.trim()
             prefs[Keys.FAVORITE_STYLE_IDS] = encodeIdList(updated.favoriteStyleIds)
             prefs[Keys.RECENT_STYLE_IDS] = encodeIdList(updated.recentStyleIds.take(20))
+            prefs[Keys.GITHUB_REPO_SLUG] = updated.githubRepoSlug.trim()
         }
     }
 }

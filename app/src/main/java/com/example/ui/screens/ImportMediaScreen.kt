@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -69,6 +70,7 @@ import com.example.ui.components.NexaPrimaryButton
 import com.example.ui.components.NexaSecondaryButton
 import com.example.ui.components.NexaTopBar
 import com.example.ui.components.NexaVideoStage
+import com.example.ui.components.NexaWaveformBar
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.WorkflowStepStrip
 import com.example.ui.components.formatClock
@@ -86,6 +88,7 @@ import com.example.ui.theme.NexaVoidBlack
 fun ImportMediaScreen(
     project: VideoProject,
     isProbing: Boolean,
+    waveformPeaks: List<Float> = emptyList(),
     onBack: () -> Unit,
     onStepNavigate: (Int) -> Unit,
     onVideoPicked: (Uri) -> Unit,
@@ -97,6 +100,8 @@ fun ImportMediaScreen(
     onToggleUseOriginalAudio: (Boolean) -> Unit,
     onUpdateTrimRange: (Long, Long) -> Unit,
     onResetTrimRange: () -> Unit,
+    autoSaveEnabled: Boolean = true,
+    onManualSave: () -> Unit = {},
     onContinueToLyrics: () -> Unit
 ) {
     // Zero-permission Android Photo Picker for gallery MP4 videos (Play Policy compliant)
@@ -145,6 +150,9 @@ fun ImportMediaScreen(
         videoUri = project.videoUri,
         audioUri = project.audioUri,
         useOriginalAudio = project.useOriginalAudio,
+        audioVolume = project.audioVolumePercent,
+        audioFadeInMs = project.audioFadeInMs,
+        audioFadeOutMs = project.audioFadeOutMs,
         onPositionUpdate = { pos, dur, playing ->
             currentPosMs = pos
             if (dur > 0L) durationMs = dur
@@ -178,6 +186,20 @@ fun ImportMediaScreen(
                 onBack = {
                     playerController.pause()
                     onBack()
+                },
+                actions = {
+                    if (!autoSaveEnabled) {
+                        IconButton(
+                            onClick = onManualSave,
+                            modifier = Modifier.testTag("import_manual_save_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Save,
+                                contentDescription = "Guardar proyecto",
+                                tint = NexaBrightCyan
+                            )
+                        }
+                    }
                 }
             )
         }
@@ -547,6 +569,8 @@ fun ImportMediaScreen(
                                 style = project.subtitleStyle,
                                 showLyrics = false,
                                 backgroundImageUri = project.backgroundImageUri,
+                                fitMode = project.videoFitMode,
+                                sourceVideoUri = project.videoUri,
                                 modifier = Modifier
                                     .widthIn(max = 260.dp)
                                     .fillMaxWidth()
@@ -661,6 +685,54 @@ fun ImportMediaScreen(
                                     label = "DURACIÓN",
                                     value = formatClock(activeSpanMs),
                                     modifier = Modifier.weight(1f)
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            NexaWaveformBar(
+                                peaks = waveformPeaks,
+                                durationMs = safeDurationMs,
+                                currentPosMs = currentPosMs,
+                                trimStartMs = activeStartMs,
+                                trimEndMs = activeEndMs,
+                                onSeekTo = { seekMs ->
+                                    isTestingTrim = false
+                                    playerController.seekTo(seekMs)
+                                },
+                                modifier = Modifier.testTag("import_waveform_bar")
+                            )
+
+                            if (project.phrases.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = "Tus ${project.phrases.size} frases sincronizadas se reajustan automáticamente al mover el recorte.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = NexaBrightCyan
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            NexaWaveformBar(
+                                peaks = waveformPeaks,
+                                durationMs = safeDurationMs,
+                                currentPosMs = currentPosMs,
+                                trimStartMs = activeStartMs,
+                                trimEndMs = activeEndMs,
+                                onSeekTo = { seekMs ->
+                                    isTestingTrim = false
+                                    playerController.seekTo(seekMs)
+                                },
+                                modifier = Modifier.testTag("import_waveform_bar")
+                            )
+
+                            if (project.phrases.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = "Tus ${project.phrases.size} frases sincronizadas se reajustan automáticamente al mover el recorte.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = NexaBrightCyan
                                 )
                             }
 

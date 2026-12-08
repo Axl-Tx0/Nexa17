@@ -15,10 +15,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -61,13 +65,17 @@ import java.util.Locale
 fun ProjectsScreen(
     projects: List<VideoProject>,
     autoSaveEnabled: Boolean,
+    cloudBackedProjectIds: Set<String> = emptySet(),
     onCreateProject: () -> Unit,
     onOpenProject: (VideoProject) -> Unit,
+    onRenameProject: (projectId: String, newName: String) -> Unit = { _, _ -> },
     onDuplicateProject: (VideoProject) -> Unit,
     onDeleteProject: (String) -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var projectToDelete by remember { mutableStateOf<VideoProject?>(null) }
+    var projectToRename by remember { mutableStateOf<VideoProject?>(null) }
+    var renameDraft by remember { mutableStateOf("") }
     val dateFormat = remember { SimpleDateFormat("dd MMM · HH:mm", Locale.getDefault()) }
 
     val filtered = remember(projects, searchQuery) {
@@ -100,6 +108,50 @@ fun ProjectsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { projectToDelete = null }) {
+                    Text("Cancelar", color = NexaIceGray)
+                }
+            }
+        )
+    }
+
+    if (projectToRename != null) {
+        val target = projectToRename!!
+        AlertDialog(
+            onDismissRequest = { projectToRename = null },
+            containerColor = NexaSurfaceDark,
+            title = { Text("Renombrar proyecto", color = NexaPureWhite) },
+            text = {
+                OutlinedTextField(
+                    value = renameDraft,
+                    onValueChange = { renameDraft = it },
+                    singleLine = true,
+                    placeholder = { Text("Nombre del proyecto", color = NexaIceGray.copy(alpha = 0.6f)) },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = NexaBrightCyan,
+                        unfocusedBorderColor = NexaSurfaceBorder,
+                        focusedTextColor = NexaPureWhite,
+                        unfocusedTextColor = NexaPureWhite
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("rename_project_input")
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = renameDraft.trim().isNotBlank(),
+                    onClick = {
+                        onRenameProject(target.id, renameDraft.trim())
+                        projectToRename = null
+                    },
+                    modifier = Modifier.testTag("confirm_rename_project_button")
+                ) {
+                    Text("Guardar", color = NexaBrightCyan, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { projectToRename = null }) {
                     Text("Cancelar", color = NexaIceGray)
                 }
             }
@@ -198,14 +250,28 @@ fun ProjectsScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = project.name,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = NexaPureWhite,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = project.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = NexaPureWhite,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (project.id in cloudBackedProjectIds) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Icon(
+                                            imageVector = Icons.Default.CloudDone,
+                                            contentDescription = "Respaldado en nube",
+                                            tint = NexaBrightCyan,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
                                     text = "${project.aspectRatio.ratioLabel} · ${project.exportQuality.label} · ${project.subtitleStyle.preset.label}",
@@ -220,6 +286,13 @@ fun ProjectsScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                if (project.effectiveAudioUri == null && project.phrases.isNotEmpty()) {
+                                    Text(
+                                        text = "Restaurado desde nube · Re-adjunta audio/video",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = NexaBrightCyan
+                                    )
+                                }
                                 Text(
                                     text = "Actualizado: ${dateFormat.format(Date(project.updatedAt))}",
                                     style = MaterialTheme.typography.labelSmall,
@@ -228,6 +301,15 @@ fun ProjectsScreen(
                             }
 
                             Row {
+                                IconButton(
+                                    onClick = {
+                                        renameDraft = project.name
+                                        projectToRename = project
+                                    },
+                                    modifier = Modifier.testTag("rename_project_${project.id}")
+                                ) {
+                                    Icon(Icons.Default.Edit, contentDescription = "Renombrar proyecto", tint = NexaPureWhite)
+                                }
                                 IconButton(
                                     onClick = { onDuplicateProject(project) },
                                     modifier = Modifier.testTag("duplicate_project_${project.id}")

@@ -323,9 +323,9 @@ class FlameTextEngine {
         val sparkAnchorYs: FloatArray
     )
 
-    private val templateCache = object : LinkedHashMap<GlyphTemplateKey, GlyphTemplate>(8, 0.75f, true) {
+    private val templateCache = object : LinkedHashMap<GlyphTemplateKey, GlyphTemplate>(24, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<GlyphTemplateKey, GlyphTemplate>?): Boolean {
-            return size > 10
+            return size > 24
         }
     }
 

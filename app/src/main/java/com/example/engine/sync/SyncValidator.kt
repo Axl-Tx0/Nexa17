@@ -92,8 +92,22 @@ object SyncValidator {
                 diagnostics = diagnostics
             )
 
+            val rawTranslationWords = if (phrase.translationWords.isNotEmpty()) {
+                phrase.translationWords
+            } else if (!phrase.translationText.isNullOrBlank()) {
+                alignTranslationWordsToPrimary(
+                    translationText = phrase.translationText,
+                    primaryWords = cleanedWords,
+                    phraseStartMs = start,
+                    phraseEndMs = end,
+                    confidence = phrase.confidence
+                )
+            } else {
+                emptyList()
+            }
+
             val cleanedTranslationWords = cleanWordsForPhrase(
-                words = phrase.translationWords,
+                words = rawTranslationWords,
                 phraseStart = start,
                 phraseEnd = end,
                 phraseIndex = index,
@@ -226,6 +240,114 @@ object SyncValidator {
                 translationWords = shiftWords(phrase.translationWords)
             )
         }
+    }
+
+    /**
+     * Synchronizes Spanish (or secondary) translation words word-by-word directly onto the
+     * primary vocal word timeline so pauses, cadence, and fast/slow syllables in the sung English
+     * words are mirrored accurately in the Spanish subtitle.
+     */
+    fun alignTranslationWordsToPrimary(
+        translationText: String,
+        primaryWords: List<WordTiming>,
+        phraseStartMs: Long,
+        phraseEndMs: Long,
+        confidence: Float = 0.85f
+    ): List<WordTiming> {
+        val tokens = translationText.split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (tokens.isEmpty()) return emptyList()
+
+        val safePhraseStart = phraseStartMs.coerceAtLeast(0L)
+        val safePhraseEnd = phraseEndMs.coerceAtLeast(safePhraseStart + 120L)
+
+        val esWeights = tokens.map { word ->
+            word.lowercase().count { it in "aeiouáéíóúü" }.coerceAtLeast(1).toFloat()
+        }
+        val esTotalWeight = esWeights.sum().coerceAtLeast(1f)
+
+        val validPrimary = primaryWords
+            .filter { it.text.isNotBlank() }
+            .sortedBy { it.startMs }
+
+        if (validPrimary.isEmpty()) {
+            val spanMs = (safePhraseEnd - safePhraseStart).coerceAtLeast(tokens.size * 50L)
+            var acc = 0f
+            return tokens.mapIndexed { idx, token ->
+                val ws = safePhraseStart + ((acc / esTotalWeight) * spanMs).toLong()
+                acc += esWeights[idx]
+                val we = if (idx == tokens.lastIndex) {
+                    safePhraseEnd.coerceAtLeast(ws + 45L)
+                } else {
+                    (safePhraseStart + ((acc / esTotalWeight) * spanMs).toLong())
+                        .coerceIn(ws + 45L, safePhraseEnd)
+                }
+                WordTiming(text = token, startMs = ws, endMs = we, confidence = confidence)
+            }
+        }
+
+        // Map Spanish progress through active vocal intervals of the primary words
+        // so pauses between primary words automatically pause Spanish progression too.
+        val primaryDurations = validPrimary.map { w ->
+            (w.endMs - w.startMs).coerceAtLeast(45L).toFloat()
+        }
+        val totalVocalMs = primaryDurations.sum().coerceAtLeast(1f)
+        val cumulativeFrac = FloatArray(validPrimary.size + 1)
+        var accDur = 0f
+        for (i in validPrimary.indices) {
+            cumulativeFrac[i] = accDur / totalVocalMs
+            accDur += primaryDurations[i]
+        }
+        cumulativeFrac[validPrimary.size] = 1f
+
+        fun mapProgressToTimeMs(progress: Float, isEnd: Boolean): Long {
+            val p = progress.coerceIn(0f, 1f)
+            if (p <= 0f) return validPrimary.first().startMs.coerceIn(safePhraseStart, safePhraseEnd)
+            if (p >= 1f) return validPrimary.last().endMs.coerceIn(safePhraseStart, safePhraseEnd)
+            for (i in validPrimary.indices) {
+                val segStart = cumulativeFrac[i]
+                val segEnd = cumulativeFrac[i + 1]
+                val inside = if (isEnd) (p > segStart && p <= segEnd) else (p >= segStart && p < segEnd)
+                if (inside) {
+                    val segWidth = (segEnd - segStart).coerceAtLeast(0.0001f)
+                    val localFrac = ((p - segStart) / segWidth).coerceIn(0f, 1f)
+                    val w = validPrimary[i]
+                    val wStart = w.startMs.coerceIn(safePhraseStart, safePhraseEnd)
+                    val wEnd = w.endMs.coerceIn(wStart, safePhraseEnd)
+                    return (wStart + ((wEnd - wStart) * localFrac).toLong()).coerceIn(safePhraseStart, safePhraseEnd)
+                }
+            }
+            return validPrimary.last().endMs.coerceIn(safePhraseStart, safePhraseEnd)
+        }
+
+        val result = mutableListOf<WordTiming>()
+        var accWeight = 0f
+        var cursor = safePhraseStart
+        tokens.forEachIndexed { idx, token ->
+            val startFrac = accWeight / esTotalWeight
+            accWeight += esWeights[idx]
+            val endFrac = if (idx == tokens.lastIndex) 1f else (accWeight / esTotalWeight)
+
+            val rawStart = mapProgressToTimeMs(startFrac, isEnd = false)
+            val ws = rawStart.coerceIn(cursor, safePhraseEnd)
+            val rawEnd = if (idx == tokens.lastIndex) {
+                validPrimary.last().endMs.coerceIn(ws, safePhraseEnd)
+            } else {
+                mapProgressToTimeMs(endFrac, isEnd = true)
+            }
+            val we = rawEnd
+                .coerceAtLeast((ws + 45L).coerceAtMost(safePhraseEnd))
+                .coerceAtMost(safePhraseEnd)
+            result.add(
+                WordTiming(
+                    text = token,
+                    startMs = ws,
+                    endMs = we.coerceAtLeast(ws + 40L).coerceAtMost(safePhraseEnd.coerceAtLeast(ws + 40L)),
+                    confidence = confidence
+                )
+            )
+            cursor = ws
+        }
+        return result
     }
 
     fun formatMs(ms: Long): String {

@@ -25,16 +25,21 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Merge
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Replay5
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -44,6 +49,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -81,6 +88,7 @@ import com.example.ui.components.NexaCard
 import com.example.ui.components.NexaPrimaryButton
 import com.example.ui.components.NexaSecondaryButton
 import com.example.ui.components.NexaTopBar
+import com.example.ui.components.NexaWaveformBar
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.WorkflowStepStrip
 import com.example.ui.components.rememberNexaDualPlayer
@@ -91,6 +99,7 @@ import com.example.ui.theme.NexaIceGray
 import com.example.ui.theme.NexaPureWhite
 import com.example.ui.theme.NexaSuccessGreen
 import com.example.ui.theme.NexaSurfaceBorder
+import com.example.ui.theme.NexaSurfaceDark
 import com.example.ui.theme.NexaSurfaceElevated
 import com.example.ui.theme.NexaVoidBlack
 import com.example.ui.theme.NexaWarningAmber
@@ -103,6 +112,7 @@ fun SyncScreen(
     isOnline: Boolean,
     offlineModels: List<OfflineModelPack>,
     syncState: SyncUiState,
+    waveformPeaks: List<Float> = emptyList(),
     onBack: () -> Unit,
     onStepNavigate: (Int) -> Unit,
     onChangeGranularity: (SyncGranularity) -> Unit,
@@ -112,12 +122,19 @@ fun SyncScreen(
     onUpdateWordTiming: (phraseIndex: Int, wordIndex: Int, newStartMs: Long, newEndMs: Long) -> Unit,
     onUpdateTranslationWordTiming: (phraseIndex: Int, wordIndex: Int, newStartMs: Long, newEndMs: Long) -> Unit,
     onSaveTapSyncedPhrases: (List<LyricPhrase>) -> Unit,
+    onApplyEditedLyricsKeepingTiming: () -> Unit = {},
     onShiftAllPhrases: (Long) -> Unit,
     canUndoSync: Boolean,
     canRedoSync: Boolean,
     onUndoSync: () -> Unit,
     onRedoSync: () -> Unit,
     onClearSync: () -> Unit,
+    onEditPhraseText: (phraseIndex: Int, newPrimary: String, newTranslation: String) -> Unit = { _, _, _ -> },
+    onDeletePhrase: (phraseIndex: Int) -> Unit = {},
+    onSplitPhrase: (phraseIndex: Int) -> Unit = {},
+    onMergePhraseWithNext: (phraseIndex: Int) -> Unit = {},
+    autoSaveEnabled: Boolean = true,
+    onManualSave: () -> Unit = {},
     onOpenOfflineDownloads: () -> Unit,
     onProceedToPreview: () -> Unit
 ) {
@@ -129,6 +146,9 @@ fun SyncScreen(
     val currentPosMsState = remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(project.effectiveDurationMs) }
     var isPlaying by remember { mutableStateOf(false) }
+    var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
+    var singleRetapPhraseIdx by remember { mutableIntStateOf(-1) }
+    var singleRetapStartMs by remember { mutableLongStateOf(-1L) }
 
     // SyncScreen renders audio only (no video surface). Skip muted HD video decoding when external audio is active.
     val hasExternalAudioTrack = !project.useOriginalAudio && !project.audioUri.isNullOrBlank()
@@ -139,6 +159,10 @@ fun SyncScreen(
         clipStartMs = if (project.isTrimmed) project.resolvedTrimStartMs else 0L,
         clipEndMs = if (project.isTrimmed) project.resolvedTrimEndMs else 0L,
         pollIntervalMs = 100L,
+        playbackSpeed = playbackSpeed,
+        audioVolume = project.audioVolumePercent,
+        audioFadeInMs = project.audioFadeInMs,
+        audioFadeOutMs = project.audioFadeOutMs,
         onPositionUpdate = { pos, dur, playing ->
             currentPosMsState.longValue = pos
             if (dur > 0L && dur != durationMs) durationMs = dur
@@ -159,9 +183,13 @@ fun SyncScreen(
         else project.spanishLyrics.lines().map { it.trim() }.filter { it.isNotBlank() }
     }
     var tapLineIndex by remember { mutableIntStateOf(0) }
+    var tapStartBaseIndex by remember { mutableIntStateOf(0) }
     var activeLineStartMs by remember { mutableLongStateOf(-1L) }
     val capturedTapPhrases = remember { mutableStateListOf<LyricPhrase>() }
     var expandedPhraseIndex by remember { mutableIntStateOf(-1) }
+    var editingPhraseIndex by remember { mutableIntStateOf(-1) }
+    var editPrimaryDraft by remember { mutableStateOf("") }
+    var editSpanishDraft by remember { mutableStateOf("") }
 
     // Only recompute active phrase highlight when NOT in live Tap-Sync mode, and only emit when index changes
     val activePlayingPhraseIndex by remember(project.phrases, showTapSyncMode) {
@@ -178,6 +206,7 @@ fun SyncScreen(
     fun resetTapSyncFromZero(autoPlay: Boolean = false) {
         capturedTapPhrases.clear()
         tapLineIndex = 0
+        tapStartBaseIndex = 0
         activeLineStartMs = -1L
         playerController.restartFromBeginning(autoPlay = autoPlay)
     }
@@ -213,6 +242,70 @@ fun SyncScreen(
         }
     }
 
+    if (editingPhraseIndex in project.phrases.indices) {
+        val targetIdx = editingPhraseIndex
+        AlertDialog(
+            onDismissRequest = { editingPhraseIndex = -1 },
+            containerColor = NexaSurfaceDark,
+            title = { Text("Editar frase #${targetIdx + 1}", color = NexaPureWhite) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = editPrimaryDraft,
+                        onValueChange = { editPrimaryDraft = it },
+                        label = { Text("Letra principal", color = NexaIceGray) },
+                        minLines = 2,
+                        maxLines = 4,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = NexaBrightCyan,
+                            unfocusedBorderColor = NexaSurfaceBorder,
+                            focusedTextColor = NexaPureWhite,
+                            unfocusedTextColor = NexaPureWhite
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("sync_edit_phrase_primary_input")
+                    )
+                    OutlinedTextField(
+                        value = editSpanishDraft,
+                        onValueChange = { editSpanishDraft = it },
+                        label = { Text("Traducción español (opcional)", color = NexaIceGray) },
+                        minLines = 1,
+                        maxLines = 3,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = NexaBrightCyan,
+                            unfocusedBorderColor = NexaSurfaceBorder,
+                            focusedTextColor = NexaPureWhite,
+                            unfocusedTextColor = NexaPureWhite
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("sync_edit_phrase_spanish_input")
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = editPrimaryDraft.trim().isNotBlank(),
+                    onClick = {
+                        onEditPhraseText(targetIdx, editPrimaryDraft, editSpanishDraft)
+                        editingPhraseIndex = -1
+                    },
+                    modifier = Modifier.testTag("sync_edit_phrase_confirm_button")
+                ) {
+                    Text("Guardar", color = NexaBrightCyan, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingPhraseIndex = -1 }) {
+                    Text("Cancelar", color = NexaIceGray)
+                }
+            }
+        )
+    }
+
     Scaffold(
         containerColor = NexaVoidBlack,
         topBar = {
@@ -224,6 +317,18 @@ fun SyncScreen(
                     onBack()
                 },
                 actions = {
+                    if (!autoSaveEnabled) {
+                        IconButton(
+                            onClick = onManualSave,
+                            modifier = Modifier.testTag("sync_manual_save_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Save,
+                                contentDescription = "Guardar proyecto",
+                                tint = NexaBrightCyan
+                            )
+                        }
+                    }
                     ConnectivityBadge(
                         isOnline = isOnline,
                         modifier = Modifier.padding(end = 12.dp)
@@ -250,6 +355,104 @@ fun SyncScreen(
                     playerController.pause()
                     onStepNavigate(it)
                 })
+            }
+
+            if (project.hasLyricsSyncMismatch) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = NexaWarningAmber.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, NexaWarningAmber.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("sync_desync_warning_banner")
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(14.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Default.WarningAmber, contentDescription = null, tint = NexaWarningAmber)
+                                Text(
+                                    text = "La letra editada no coincide con la sincronización",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = NexaPureWhite,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Text(
+                                text = if (project.canUpdateSyncedTextsKeepingTiming) {
+                                    "Mismo número de versos (${project.phrases.size}): puedes actualizar las frases sin perder sus tiempos."
+                                } else {
+                                    "Toca SINCRONIZAR o Tap-Sync Manual para actualizar la alineación con las ${project.primaryLyricLines.size} líneas nuevas."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NexaPureWhite.copy(alpha = 0.9f)
+                            )
+                            if (project.canUpdateSyncedTextsKeepingTiming) {
+                                NexaSecondaryButton(
+                                    text = "Actualizar texto conservando tiempos",
+                                    icon = Icons.Default.AutoAwesome,
+                                    onClick = onApplyEditedLyricsKeepingTiming,
+                                    testTagName = "sync_keep_timing_update_button",
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (project.hasLyricsSyncMismatch) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = NexaWarningAmber.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, NexaWarningAmber.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("sync_desync_warning_banner")
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(14.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Default.WarningAmber, contentDescription = null, tint = NexaWarningAmber)
+                                Text(
+                                    text = "La letra editada no coincide con la sincronización",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = NexaPureWhite,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Text(
+                                text = if (project.canUpdateSyncedTextsKeepingTiming) {
+                                    "Mismo número de versos (${project.phrases.size}): puedes actualizar las frases sin perder sus tiempos."
+                                } else {
+                                    "Toca SINCRONIZAR o Tap-Sync Manual para actualizar la alineación con las ${project.primaryLyricLines.size} líneas nuevas."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NexaPureWhite.copy(alpha = 0.9f)
+                            )
+                            if (project.canUpdateSyncedTextsKeepingTiming) {
+                                NexaSecondaryButton(
+                                    text = "Actualizar texto conservando tiempos",
+                                    icon = Icons.Default.AutoAwesome,
+                                    onClick = onApplyEditedLyricsKeepingTiming,
+                                    testTagName = "sync_keep_timing_update_button",
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             // Granularity + Engine Trigger Card
@@ -501,6 +704,10 @@ fun SyncScreen(
                             positionMsProvider = { currentPosMsState.longValue },
                             durationMs = durationMs,
                             isPlaying = isPlaying,
+                            playbackSpeed = playbackSpeed,
+                            onChangeSpeed = { playbackSpeed = it },
+                            waveformPeaks = waveformPeaks,
+                            phrases = project.phrases,
                             tapLineIndex = tapLineIndex,
                             totalLines = rawLines.size,
                             onRestart = { playerController.restartFromBeginning(autoPlay = false) },
@@ -511,6 +718,58 @@ fun SyncScreen(
                             onTogglePlayPause = { playerController.togglePlayPause() },
                             onSeekTo = { targetMs -> playerController.seekTo(targetMs) }
                         )
+
+                        if (capturedTapPhrases.isEmpty() && activeLineStartMs < 0L && rawLines.size > 1) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = NexaSurfaceElevated,
+                                border = BorderStroke(1.dp, NexaSurfaceBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = "Empezar desde verso #${tapLineIndex + 1}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = NexaIceGray
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        OutlinedButton(
+                                            enabled = tapLineIndex > 0,
+                                            onClick = {
+                                                val prev = (tapLineIndex - 1).coerceAtLeast(0)
+                                                tapLineIndex = prev
+                                                tapStartBaseIndex = prev
+                                                val seekMs = project.phrases.getOrNull(prev)?.startMs ?: 0L
+                                                if (seekMs > 0L) playerController.seekTo(seekMs)
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                            modifier = Modifier.testTag("tap_sync_prev_start_verse")
+                                        ) {
+                                            Text("-", color = NexaPureWhite)
+                                        }
+                                        OutlinedButton(
+                                            enabled = tapLineIndex < rawLines.lastIndex,
+                                            onClick = {
+                                                val next = (tapLineIndex + 1).coerceAtMost(rawLines.lastIndex)
+                                                tapLineIndex = next
+                                                tapStartBaseIndex = next
+                                                val seekMs = project.phrases.getOrNull(next)?.startMs ?: 0L
+                                                if (seekMs > 0L) playerController.seekTo(seekMs)
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                            modifier = Modifier.testTag("tap_sync_next_start_verse")
+                                        ) {
+                                            Text("+", color = NexaPureWhite)
+                                        }
+                                    }
+                                }
+                            }
+                        }
 
                         Spacer(modifier = Modifier.height(6.dp))
 
@@ -666,7 +925,13 @@ fun SyncScreen(
                                 icon = Icons.Default.CheckCircle,
                                 onClick = {
                                     playerController.pause()
-                                    onSaveTapSyncedPhrases(capturedTapPhrases.toList())
+                                    val firstNewStart = capturedTapPhrases.first().startMs
+                                    val preservedPrefix = if (tapStartBaseIndex > 0 && project.phrases.size >= tapStartBaseIndex) {
+                                        project.phrases.take(tapStartBaseIndex).filter { it.startMs < firstNewStart }
+                                    } else {
+                                        emptyList()
+                                    }
+                                    onSaveTapSyncedPhrases(preservedPrefix + capturedTapPhrases.toList())
                                     showTapSyncMode = false
                                 },
                                 testTagName = "tap_sync_save_button",
@@ -846,12 +1111,55 @@ fun SyncScreen(
                 }
             }
 
+            // Compact Waveform & Playback Speed Strip when reviewing aligned phrases
+            if (!showTapSyncMode && durationMs > 0L) {
+                item {
+                    NexaCard {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Monitor y velocidad (${String.format("%.2fx", playbackSpeed)})",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = NexaPureWhite,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(0.75f to "0.75x", 1.0f to "1x", 1.25f to "1.25x").forEach { (spd, lbl) ->
+                                    FilterChip(
+                                        selected = kotlin.math.abs(playbackSpeed - spd) < 0.05f,
+                                        onClick = { playbackSpeed = spd },
+                                        label = { Text(lbl, style = MaterialTheme.typography.labelSmall) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = NexaElectricBlue.copy(alpha = 0.35f),
+                                            selectedLabelColor = NexaBrightCyan
+                                        ),
+                                        modifier = Modifier.testTag("sync_speed_${lbl}")
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        NexaWaveformBar(
+                            peaks = waveformPeaks,
+                            durationMs = durationMs,
+                            currentPosMs = currentPosMsState.longValue,
+                            phrases = project.phrases,
+                            onSeekTo = { targetMs -> playerController.seekTo(targetMs) },
+                            modifier = Modifier.testTag("sync_waveform_bar")
+                        )
+                    }
+                }
+            }
+
             // Aligned Phrases & Manual Fine-Tuning List
             if (project.phrases.isNotEmpty()) {
                 item {
                     SectionHeader(
                         title = "Ajuste manual de tiempos (${project.phrases.size} frases)",
-                        subtitle = "Toca una frase para escucharla o ajustar inicio/fin (±100 ms) y palabras"
+                        subtitle = "Toca una frase para escucharla, re-marcarla en 1 toque o ajustar ±100 ms"
                     )
                 }
 
@@ -861,7 +1169,12 @@ fun SyncScreen(
                     NexaCard(
                         highlighted = isPlayingHere || phrase.warning != null,
                         onClick = {
-                            expandedPhraseIndex = if (isExpanded) -1 else index
+                            val nextExpanded = if (isExpanded) -1 else index
+                            if (singleRetapPhraseIdx != -1 && singleRetapPhraseIdx != nextExpanded) {
+                                singleRetapPhraseIdx = -1
+                                singleRetapStartMs = -1L
+                            }
+                            expandedPhraseIndex = nextExpanded
                         },
                         modifier = Modifier.testTag("sync_phrase_card_$index")
                     ) {
@@ -956,10 +1269,167 @@ fun SyncScreen(
                                 }
                             }
 
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        editPrimaryDraft = phrase.text
+                                        editSpanishDraft = phrase.translationText.orEmpty()
+                                        editingPhraseIndex = index
+                                    },
+                                    border = BorderStroke(1.dp, NexaElectricBlue.copy(alpha = 0.55f)),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("sync_edit_phrase_button_$index")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Edit,
+                                        contentDescription = null,
+                                        tint = NexaBrightCyan,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Editar texto", style = MaterialTheme.typography.labelMedium, color = NexaPureWhite)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        expandedPhraseIndex = -1
+                                        onDeletePhrase(index)
+                                    },
+                                    border = BorderStroke(1.dp, NexaErrorRed.copy(alpha = 0.55f)),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("sync_delete_phrase_button_$index")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.DeleteOutline,
+                                        contentDescription = null,
+                                        tint = NexaErrorRed,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Eliminar", style = MaterialTheme.typography.labelMedium, color = NexaErrorRed)
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(8.dp))
+                            val isRetapArmedForStart = singleRetapPhraseIdx == index && singleRetapStartMs == -2L
+                            val isRetapMarkingEnd = singleRetapPhraseIdx == index && singleRetapStartMs >= 0L
+                            NexaSecondaryButton(
+                                text = when {
+                                    isRetapArmedForStart -> "TOCA CUANDO INICIE ESTE VERSO..."
+                                    isRetapMarkingEnd -> "MARCAR FIN DE ESTE VERSO (In: ${SyncValidator.formatMs(singleRetapStartMs)})"
+                                    else -> "Re-marcar solo este verso"
+                                },
+                                icon = Icons.Default.TouchApp,
+                                onClick = {
+                                    when {
+                                        isRetapArmedForStart -> {
+                                            // User hears the 1.2s pre-roll and taps right at the real vocal entry
+                                            singleRetapStartMs = playerController.currentPositionMs()
+                                        }
+                                        isRetapMarkingEnd -> {
+                                            val endNow = playerController.currentPositionMs()
+                                            val finalEnd = endNow.coerceAtLeast(singleRetapStartMs + 200L)
+                                            onUpdatePhraseTiming(index, singleRetapStartMs, finalEnd)
+                                            singleRetapPhraseIdx = -1
+                                            singleRetapStartMs = -1L
+                                        }
+                                        else -> {
+                                            // Seek slightly before the phrase and play pre-roll; wait for explicit vocal-start tap
+                                            val preRollStart = (phrase.startMs - 1_200L).coerceAtLeast(0L)
+                                            playerController.seekTo(preRollStart)
+                                            if (!playerController.isPlaying()) {
+                                                playerController.play()
+                                            }
+                                            singleRetapPhraseIdx = index
+                                            singleRetapStartMs = -2L
+                                        }
+                                    }
+                                },
+                                testTagName = "sync_retap_phrase_$index",
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            if (isRetapArmedForStart || isRetapMarkingEnd) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = if (isRetapArmedForStart) {
+                                        "Reproduciendo 1.2s antes del verso: toca el botón justo cuando empiece a cantar."
+                                    } else {
+                                        "Inicio marcado en ${SyncValidator.formatMs(singleRetapStartMs)}. Vuelve a tocar cuando termine."
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = NexaBrightCyan
+                                )
+                            }
+
+
+                            Spacer(modifier = Modifier.height(8.dp))
+                            val canSplitHere = phrase.text.trim().split(TAP_WHITESPACE_REGEX).count { it.isNotBlank() } >= 2
+                            val canMergeNext = index < project.phrases.lastIndex
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                OutlinedButton(
+                                    enabled = canSplitHere,
+                                    onClick = { onSplitPhrase(index) },
+                                    border = BorderStroke(1.dp, NexaSurfaceBorder),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("sync_split_phrase_button_$index")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ContentCut,
+                                        contentDescription = null,
+                                        tint = if (canSplitHere) NexaBrightCyan else NexaIceGray.copy(alpha = 0.45f),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Dividir frase",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (canSplitHere) NexaPureWhite else NexaIceGray.copy(alpha = 0.45f)
+                                    )
+                                }
+                                OutlinedButton(
+                                    enabled = canMergeNext,
+                                    onClick = { onMergePhraseWithNext(index) },
+                                    border = BorderStroke(1.dp, NexaSurfaceBorder),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("sync_merge_phrase_button_$index")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Merge,
+                                        contentDescription = null,
+                                        tint = if (canMergeNext) NexaBrightCyan else NexaIceGray.copy(alpha = 0.45f),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Unir sig.",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (canMergeNext) NexaPureWhite else NexaIceGray.copy(alpha = 0.45f)
+                                    )
+                                }
+                            }
+
                             if (phrase.words.isNotEmpty()) {
+                                var selectedWordIdx by remember(phrase.id) { mutableIntStateOf(0) }
+                                val safeWordIdx = selectedWordIdx.coerceIn(0, phrase.words.lastIndex)
+                                val selectedWord = phrase.words[safeWordIdx]
+
                                 Spacer(modifier = Modifier.height(10.dp))
                                 Text(
-                                    text = "Palabras (toca para desplazar +50 ms):",
+                                    text = "Palabras (selecciona una para ajustar ±50 ms):",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = NexaIceGray
                                 )
@@ -969,29 +1439,60 @@ fun SyncScreen(
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     phrase.words.forEachIndexed { wIdx, word ->
-                                        AssistChip(
-                                            onClick = {
-                                                onUpdateWordTiming(index, wIdx, word.startMs + 50L, word.endMs + 50L)
-                                            },
+                                        val isSelectedWord = wIdx == safeWordIdx
+                                        FilterChip(
+                                            selected = isSelectedWord,
+                                            onClick = { selectedWordIdx = wIdx },
                                             label = {
                                                 Text(
                                                     text = "${word.text} (${SyncValidator.formatMs(word.startMs)})",
                                                     style = MaterialTheme.typography.labelSmall
                                                 )
                                             },
-                                            colors = AssistChipDefaults.assistChipColors(
+                                            colors = FilterChipDefaults.filterChipColors(
                                                 containerColor = NexaSurfaceElevated,
-                                                labelColor = NexaPureWhite
+                                                labelColor = NexaPureWhite,
+                                                selectedContainerColor = NexaElectricBlue.copy(alpha = 0.35f),
+                                                selectedLabelColor = NexaBrightCyan
                                             )
                                         )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    listOf(-100L to "-100ms", -50L to "-50ms", 50L to "+50ms", 100L to "+100ms").forEach { (delta, label) ->
+                                        OutlinedButton(
+                                            onClick = {
+                                                val ns = (selectedWord.startMs + delta).coerceAtLeast(0L)
+                                                val ne = (selectedWord.endMs + delta).coerceAtLeast(ns + 50L)
+                                                onUpdateWordTiming(index, safeWordIdx, ns, ne)
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("sync_word_nudge_${index}_$delta")
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (delta < 0L) NexaWarningAmber else NexaBrightCyan
+                                            )
+                                        }
                                     }
                                 }
                             }
 
                             if (phrase.translationWords.isNotEmpty()) {
+                                var selectedEsIdx by remember(phrase.id) { mutableIntStateOf(0) }
+                                val safeEsIdx = selectedEsIdx.coerceIn(0, phrase.translationWords.lastIndex)
+                                val selectedEsWord = phrase.translationWords[safeEsIdx]
+
                                 Spacer(modifier = Modifier.height(10.dp))
                                 Text(
-                                    text = "Palabras en español sincronizadas (toca para desplazar +50 ms):",
+                                    text = "Palabras en español sincronizadas (ajusta ±50 ms):",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = NexaBrightCyan
                                 )
@@ -1001,21 +1502,48 @@ fun SyncScreen(
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     phrase.translationWords.forEachIndexed { wIdx, word ->
-                                        AssistChip(
-                                            onClick = {
-                                                onUpdateTranslationWordTiming(index, wIdx, word.startMs + 50L, word.endMs + 50L)
-                                            },
+                                        val isSelectedEs = wIdx == safeEsIdx
+                                        FilterChip(
+                                            selected = isSelectedEs,
+                                            onClick = { selectedEsIdx = wIdx },
                                             label = {
                                                 Text(
                                                     text = "${word.text} (${SyncValidator.formatMs(word.startMs)})",
                                                     style = MaterialTheme.typography.labelSmall
                                                 )
                                             },
-                                            colors = AssistChipDefaults.assistChipColors(
-                                                containerColor = NexaElectricBlue.copy(alpha = 0.2f),
-                                                labelColor = NexaBrightCyan
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                containerColor = NexaElectricBlue.copy(alpha = 0.16f),
+                                                labelColor = NexaBrightCyan,
+                                                selectedContainerColor = NexaElectricBlue.copy(alpha = 0.45f),
+                                                selectedLabelColor = NexaPureWhite
                                             )
                                         )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    listOf(-100L to "-100ms", -50L to "-50ms", 50L to "+50ms", 100L to "+100ms").forEach { (delta, label) ->
+                                        OutlinedButton(
+                                            onClick = {
+                                                val ns = (selectedEsWord.startMs + delta).coerceAtLeast(phrase.startMs)
+                                                val ne = (selectedEsWord.endMs + delta).coerceAtLeast(ns + 50L)
+                                                onUpdateTranslationWordTiming(index, safeEsIdx, ns, ne)
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("sync_es_word_nudge_${index}_$delta")
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (delta < 0L) NexaWarningAmber else NexaBrightCyan
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1089,6 +1617,10 @@ private fun TapSyncTransportAndSlider(
     positionMsProvider: () -> Long,
     durationMs: Long,
     isPlaying: Boolean,
+    playbackSpeed: Float,
+    onChangeSpeed: (Float) -> Unit,
+    waveformPeaks: List<Float>,
+    phrases: List<LyricPhrase>,
     tapLineIndex: Int,
     totalLines: Int,
     onRestart: () -> Unit,
@@ -1155,7 +1687,36 @@ private fun TapSyncTransportAndSlider(
         )
     }
 
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        listOf(0.75f to "0.75x", 1.0f to "1.0x", 1.25f to "1.25x").forEach { (spd, lbl) ->
+            FilterChip(
+                selected = kotlin.math.abs(playbackSpeed - spd) < 0.05f,
+                onClick = { onChangeSpeed(spd) },
+                label = { Text(lbl, style = MaterialTheme.typography.labelSmall) },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = NexaElectricBlue.copy(alpha = 0.35f),
+                    selectedLabelColor = NexaBrightCyan
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("tap_sync_speed_$lbl")
+            )
+        }
+    }
+
     if (durationMs > 0L) {
+        Spacer(modifier = Modifier.height(6.dp))
+        NexaWaveformBar(
+            peaks = waveformPeaks,
+            durationMs = durationMs,
+            currentPosMs = displayPosMs,
+            phrases = phrases,
+            onSeekTo = onSeekTo,
+            modifier = Modifier.testTag("tap_sync_waveform_bar")
+        )
         val sliderFraction = if (isScrubbing) {
             scrubFraction
         } else {

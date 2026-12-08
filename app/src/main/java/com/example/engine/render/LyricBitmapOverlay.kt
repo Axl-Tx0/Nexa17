@@ -25,7 +25,8 @@ class LyricBitmapOverlay(
     private val phrases: List<LyricPhrase>,
     private val style: SubtitleStyle,
     private val frameWidth: Int,
-    private val frameHeight: Int
+    private val frameHeight: Int,
+    private val showWatermark: Boolean = false
 ) : BitmapOverlay() {
 
     private val renderer = LyricFrameRenderer(context)
@@ -66,7 +67,8 @@ class LyricBitmapOverlay(
             timeMs = timeMs,
             phrases = phrases,
             style = style,
-            effectTimeMs = timeMs
+            effectTimeMs = timeMs,
+            showWatermark = showWatermark
         )
         return bitmap
     }

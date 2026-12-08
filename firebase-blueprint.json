@@ -1,0 +1,207 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated NEXA17 user profile with admin/standard watermark entitlement",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user"
+        },
+        "email": {
+          "type": "string",
+          "description": "Verified Google account email address"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name shown in NEXA17 account panel"
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Optional profile avatar URL"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "user"],
+          "description": "Account privilege tier (admin or user)"
+        },
+        "watermarkEnabled": {
+          "type": "boolean",
+          "description": "Whether bottom-left Nexa17 watermark is enforced on previews and exports"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was first created"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last updated"
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "role",
+        "watermarkEnabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Verified administrator allowlist record matching the owner account",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the verified administrator"
+        },
+        "email": {
+          "type": "string",
+          "description": "Verified administrator email address"
+        },
+        "grantedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when administrator record was registered"
+        }
+      },
+      "required": ["uid", "email", "grantedAt"]
+    },
+    "ProjectBackup": {
+      "title": "ProjectBackup",
+      "description": "Per-user cloud backup of a NEXA17 lyric video project including lyrics, subtitle style, and synced timestamps",
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "description": "Unique project identifier matching document ID"
+        },
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID"
+        },
+        "name": {
+          "type": "string",
+          "description": "Project title"
+        },
+        "aspectRatio": {
+          "type": "string",
+          "enum": ["VERTICAL_9_16", "HORIZONTAL_16_9", "SQUARE_1_1"],
+          "description": "Target video aspect ratio"
+        },
+        "exportQuality": {
+          "type": "string",
+          "enum": ["HD_720P", "FULL_HD_1080P"],
+          "description": "Target export resolution preset"
+        },
+        "videoFitMode": {
+          "type": "string",
+          "enum": ["CROP_FILL", "FIT_BLUR_BACKDROP"],
+          "description": "How non-matching video aspect ratios fit the export canvas"
+        },
+        "rawLyrics": {
+          "type": "string",
+          "description": "Primary sung lyrics text"
+        },
+        "spanishLyrics": {
+          "type": "string",
+          "description": "Optional Spanish translation lyrics text"
+        },
+        "syncGranularity": {
+          "type": "string",
+          "enum": ["WORD_BY_WORD", "PHRASE_BY_PHRASE"],
+          "description": "Lyric synchronization granularity"
+        },
+        "syncEngineUsed": {
+          "type": "string",
+          "enum": ["NONE", "ONLINE_AI_CLOUD", "CUSTOM_SERVER", "OFFLINE_ACOUSTIC_VAD", "MANUAL"],
+          "description": "Synchronization engine used for timestamps"
+        },
+        "trimStartMs": {
+          "type": "integer",
+          "description": "Clip start offset in milliseconds"
+        },
+        "trimEndMs": {
+          "type": "integer",
+          "description": "Clip end offset in milliseconds"
+        },
+        "audioVolumePercent": {
+          "type": "number",
+          "description": "Export/preview audio gain multiplier"
+        },
+        "audioFadeInMs": {
+          "type": "integer",
+          "description": "Audio fade-in duration in milliseconds"
+        },
+        "audioFadeOutMs": {
+          "type": "integer",
+          "description": "Audio fade-out duration in milliseconds"
+        },
+        "subtitleStyle": {
+          "type": "object",
+          "description": "Subtitle visual style settings map"
+        },
+        "phrases": {
+          "type": "array",
+          "description": "Synchronized lyric phrases and word timings"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when cloud backup was created"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when cloud backup was last updated"
+        }
+      },
+      "required": [
+        "projectId",
+        "userId",
+        "name",
+        "aspectRatio",
+        "exportQuality",
+        "videoFitMode",
+        "rawLyrics",
+        "spanishLyrics",
+        "syncGranularity",
+        "syncEngineUsed",
+        "trimStartMs",
+        "trimEndMs",
+        "audioVolumePercent",
+        "audioFadeInMs",
+        "audioFadeOutMs",
+        "subtitleStyle",
+        "phrases",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Per-user account document storing role and watermark policy"
+    },
+    "/admins/{userId}": {
+      "schema": {
+        "$ref": "#/entities/AdminRecord"
+      },
+      "description": "Verified administrator membership documents"
+    },
+    "/users/{userId}/projects/{projectId}": {
+      "schema": {
+        "$ref": "#/entities/ProjectBackup"
+      },
+      "description": "Per-user cloud backups of NEXA17 projects, lyrics, styles, and timestamps"
+    }
+  }
+}

@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.core.AppUpdateChecker
 import com.example.domain.model.AspectRatioFormat
 import com.example.domain.model.DiagnosticSeverity
 import com.example.domain.model.ExportQuality
@@ -11,6 +12,7 @@ import com.example.engine.render.VideoLoopPlanner
 import com.example.engine.sync.SyncValidator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -185,5 +187,122 @@ class SyncValidatorAndFormatTest {
         } finally {
             tempDir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun appUpdateChecker_normalizesGitHubSlugsAndComparesSemver() {
+        assertEquals("owner/NEXA17", AppUpdateChecker.normalizeRepoSlug("owner/NEXA17"))
+        assertEquals("owner/NEXA17", AppUpdateChecker.normalizeRepoSlug("https://github.com/owner/NEXA17.git"))
+        assertEquals("owner/NEXA17", AppUpdateChecker.normalizeRepoSlug("github.com/owner/NEXA17/releases"))
+        assertNull(AppUpdateChecker.normalizeRepoSlug(""))
+        assertNull(AppUpdateChecker.normalizeRepoSlug("onlyowner"))
+
+        assertTrue(AppUpdateChecker.isRemoteVersionNewer("1.0.0", "v1.0.1"))
+        assertTrue(AppUpdateChecker.isRemoteVersionNewer("1.0.0", "1.2.0"))
+        assertTrue(AppUpdateChecker.isRemoteVersionNewer("1.0.0", "v2.0"))
+        assertFalse(AppUpdateChecker.isRemoteVersionNewer("1.0.0", "v1.0.0"))
+        assertFalse(AppUpdateChecker.isRemoteVersionNewer("1.2.0", "v1.1.9"))
+
+        assertEquals("https://play.google.com/store/apps/details?id=com.example", AppUpdateChecker.sanitizeHttpsUrl("  https://play.google.com/store/apps/details?id=com.example  "))
+        assertEquals("", AppUpdateChecker.sanitizeHttpsUrl("http://insecure.example.com/app.apk"))
+        assertEquals("", AppUpdateChecker.sanitizeHttpsUrl("javascript:alert(1)"))
+    }
+
+    @Test
+    fun alignTranslationWordsToPrimary_tracksMidPhrasePausesAndClampsBounds() {
+        val englishWords = listOf(
+            WordTiming(text = "Hello", startMs = 1_000L, endMs = 1_500L),
+            // 1,000ms vocal pause between words
+            WordTiming(text = "world", startMs = 2_500L, endMs = 3_000L)
+        )
+
+        val spanishWords = SyncValidator.alignTranslationWordsToPrimary(
+            translationText = "Hola mundo",
+            primaryWords = englishWords,
+            phraseStartMs = 1_000L,
+            phraseEndMs = 3_000L,
+            confidence = 0.9f
+        )
+
+        assertEquals(2, spanishWords.size)
+        assertEquals("Hola", spanishWords[0].text)
+        assertEquals(1_000L, spanishWords[0].startMs)
+        assertEquals(1_500L, spanishWords[0].endMs)
+        assertEquals("mundo", spanishWords[1].text)
+        assertEquals(2_500L, spanishWords[1].startMs)
+        assertEquals(3_000L, spanishWords[1].endMs)
+    }
+
+    @Test
+    fun validateAndClean_autoPopulatesMissingTranslationWordsAlignedToPrimary() {
+        val phrases = listOf(
+            LyricPhrase(
+                text = "Hold on",
+                startMs = 500L,
+                endMs = 2_500L,
+                words = listOf(
+                    WordTiming(text = "Hold", startMs = 500L, endMs = 1_000L),
+                    WordTiming(text = "on", startMs = 2_000L, endMs = 2_500L)
+                ),
+                translationText = "Espera aquí",
+                translationWords = emptyList()
+            )
+        )
+
+        val result = SyncValidator.validateAndClean(
+            rawPhrases = phrases,
+            rawLyrics = "Hold on",
+            audioDurationMs = 10_000L
+        )
+
+        val cleaned = result.phrases.first()
+        assertEquals(2, cleaned.translationWords.size)
+        assertEquals("Espera", cleaned.translationWords[0].text)
+        assertEquals("aquí", cleaned.translationWords[1].text)
+        assertTrue(cleaned.translationWords[0].startMs >= 500L)
+        assertTrue(cleaned.translationWords[1].endMs <= 2_500L)
+        assertTrue(cleaned.translationWords[1].startMs >= cleaned.translationWords[0].startMs)
+    }
+
+    @Test
+    fun formatRelativeTimestamp_formatsMinutesHoursDaysCleanly() {
+        val now = 1_760_000_000_000L
+        assertEquals("Hace unos momentos", com.example.ui.components.formatRelativeTimestamp(now - 30_000L, now))
+        assertEquals("Hace 15 min", com.example.ui.components.formatRelativeTimestamp(now - 15 * 60_000L, now))
+        assertEquals("Hace 1 hora", com.example.ui.components.formatRelativeTimestamp(now - 3_600_000L, now))
+        assertEquals("Hace 4 horas", com.example.ui.components.formatRelativeTimestamp(now - 4 * 3_600_000L, now))
+        assertEquals("Ayer", com.example.ui.components.formatRelativeTimestamp(now - 86_400_000L, now))
+        assertEquals("Hace 2 días", com.example.ui.components.formatRelativeTimestamp(now - 2 * 86_400_000L, now))
+    }
+
+    @Test
+    fun estimateExportSizeBytes_scalesWithDurationAndQuality() {
+        assertEquals(0L, com.example.domain.model.estimateExportSizeBytes(0L, ExportQuality.FULL_HD_1080P))
+        val hdBytes = com.example.domain.model.estimateExportSizeBytes(10_000L, ExportQuality.HD_720P)
+        val fullHdBytes = com.example.domain.model.estimateExportSizeBytes(10_000L, ExportQuality.FULL_HD_1080P)
+        assertTrue(hdBytes > 7_000_000L)
+        assertTrue(fullHdBytes > hdBytes)
+    }
+
+    @Test
+    fun videoProject_detectsLyricsSyncMismatchAndKeepTimingEligibility() {
+        val synced = com.example.domain.model.VideoProject(
+            name = "Song",
+            rawLyrics = "Line one\nLine two",
+            phrases = listOf(
+                LyricPhrase(text = "Line one", startMs = 0L, endMs = 1_500L),
+                LyricPhrase(text = "Line two", startMs = 1_600L, endMs = 3_000L)
+            )
+        )
+        assertFalse(synced.hasLyricsSyncMismatch)
+        assertFalse(synced.canUpdateSyncedTextsKeepingTiming)
+
+        val editedSameCount = synced.copy(rawLyrics = "Line 1\nLine 2")
+        assertTrue(editedSameCount.hasLyricsSyncMismatch)
+        assertTrue(editedSameCount.canUpdateSyncedTextsKeepingTiming)
+
+        val addedLine = synced.copy(rawLyrics = "Line one\nLine two\nLine three")
+        assertTrue(addedLine.hasLyricsSyncMismatch)
+        assertFalse(addedLine.canUpdateSyncedTextsKeepingTiming)
     }
 }

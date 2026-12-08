@@ -8,10 +8,14 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
+import com.example.core.AppUpdateChecker
+import com.example.core.AppUpdateState
 import com.example.core.NetworkMonitor
 import com.example.data.local.NexaDatabase
 import com.example.data.local.SettingsDataStore
 import com.example.data.repository.OfflineModelRepository
+import com.example.data.repository.ProjectCloudRepository
 import com.example.data.repository.ProjectRepository
 import com.example.domain.model.AppSettings
 import com.example.domain.model.AspectRatioFormat
@@ -22,27 +26,44 @@ import com.example.domain.model.SubtitlePreset
 import com.example.domain.model.SubtitleStyle
 import com.example.domain.model.SyncEngineType
 import com.example.domain.model.SyncGranularity
+import com.example.domain.model.VideoFitMode
 import com.example.domain.model.VideoProject
 import com.example.domain.model.WordTiming
+import com.example.domain.model.dimensionsFor
 import com.example.engine.render.ExportUiState
 import com.example.engine.render.GallerySaver
 import com.example.engine.render.VideoExportManager
 import com.example.engine.sync.AudioTrackExtractor
+import com.example.engine.sync.AudioWaveformExtractor
 import com.example.engine.sync.SubtitleFileCodec
 import com.example.engine.sync.SyncCoordinator
 import com.example.engine.sync.SyncValidator
 import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.content
+import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.io.FileOutputStream
 
@@ -61,11 +82,15 @@ sealed interface SyncUiState {
 
 private val WHITESPACE_REGEX = Regex("\\s+")
 
-class NexaAppViewModel(application: Application) : AndroidViewModel(application) {
+class NexaAppViewModel(
+    application: Application,
+    private val ownerUid: String = ""
+) : AndroidViewModel(application) {
 
     private val appContext = application.applicationContext
     private val database = NexaDatabase.getInstance(appContext)
-    private val projectRepository = ProjectRepository(database.projectDao())
+    private val projectRepository = ProjectRepository(database.projectDao(), ownerUid)
+    private val projectCloudRepository = ProjectCloudRepository(appContext)
     private val offlineModelRepository = OfflineModelRepository(appContext, database.offlineModelDao())
     private val settingsDataStore = SettingsDataStore(appContext)
     private val networkMonitor = NetworkMonitor(appContext)
@@ -110,10 +135,163 @@ class NexaAppViewModel(application: Application) : AndroidViewModel(application)
     private val _canRedoSync = MutableStateFlow(false)
     val canRedoSync: StateFlow<Boolean> = _canRedoSync.asStateFlow()
 
+    private val _isSavingToGallery = MutableStateFlow(false)
+    val isSavingToGallery: StateFlow<Boolean> = _isSavingToGallery.asStateFlow()
+
+    private val _appUpdateState = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
+    val appUpdateState: StateFlow<AppUpdateState> = _appUpdateState.asStateFlow()
+
+    private val _waveformPeaks = MutableStateFlow<List<Float>>(emptyList())
+    val waveformPeaks: StateFlow<List<Float>> = _waveformPeaks.asStateFlow()
+
+    private val _cloudBackedProjectIds = MutableStateFlow<Set<String>>(emptySet())
+    val cloudBackedProjectIds: StateFlow<Set<String>> = _cloudBackedProjectIds.asStateFlow()
+
+    private val _isTranscribingAudio = MutableStateFlow(false)
+    val isTranscribingAudio: StateFlow<Boolean> = _isTranscribingAudio.asStateFlow()
+
+    private val waveformCache = LinkedHashMap<String, List<Float>>()
+    private val locallyDeletedProjectIds = mutableSetOf<String>()
+    private val syncedProjectTimestamps = mutableMapOf<String, Long>()
+    private var cloudSyncJobs = mutableMapOf<String, Job>()
+    private var waveformJob: Job? = null
     private var syncJob: Job? = null
 
     init {
         refreshCacheSize()
+        initializeUserWorkspace()
+    }
+
+    private fun initializeUserWorkspace() {
+        viewModelScope.launch {
+            projectRepository.claimLegacyUnownedIfFirstOwner()
+            if (ownerUid.isBlank()) return@launch
+
+            // Observe cloud project backups and restore / merge into device Room DB cleanly
+            launch {
+                try {
+                    projectCloudRepository.observeCloudBackups(ownerUid).collect { cloudList ->
+                        _cloudBackedProjectIds.value = cloudList.map { it.id }.toSet()
+                        val localList = projectRepository.projects.first()
+                        val localById = localList.associateBy { it.id }
+
+                        for (cloudProj in cloudList) {
+                            syncedProjectTimestamps[cloudProj.id] = cloudProj.updatedAt
+                            if (cloudProj.id in locallyDeletedProjectIds) continue
+                            val local = localById[cloudProj.id]
+                            if (local == null) {
+                                projectRepository.upsertExactFromCloud(cloudProj)
+                            } else if (cloudProj.updatedAt > local.updatedAt + 2_000L) {
+                                val merged = local.copy(
+                                    name = cloudProj.name,
+                                    aspectRatio = cloudProj.aspectRatio,
+                                    exportQuality = cloudProj.exportQuality,
+                                    videoFitMode = cloudProj.videoFitMode,
+                                    rawLyrics = cloudProj.rawLyrics,
+                                    spanishLyrics = cloudProj.spanishLyrics,
+                                    syncGranularity = cloudProj.syncGranularity,
+                                    syncEngineUsed = cloudProj.syncEngineUsed,
+                                    trimStartMs = cloudProj.trimStartMs,
+                                    trimEndMs = cloudProj.trimEndMs,
+                                    audioVolumePercent = cloudProj.audioVolumePercent,
+                                    audioFadeInMs = cloudProj.audioFadeInMs,
+                                    audioFadeOutMs = cloudProj.audioFadeOutMs,
+                                    subtitleStyle = cloudProj.subtitleStyle,
+                                    phrases = cloudProj.phrases,
+                                    updatedAt = cloudProj.updatedAt
+                                )
+                                projectRepository.upsertExactFromCloud(merged)
+                            }
+                        }
+
+                        // Back up any local-only or newer offline-edited projects to Firestore
+                        val cloudIds = cloudList.map { it.id }.toSet()
+                        if (networkMonitor.isCurrentlyOnline()) {
+                            for (localProj in localList) {
+                                val cloudTs = syncedProjectTimestamps[localProj.id] ?: 0L
+                                val needsUpload = localProj.id !in cloudIds || localProj.updatedAt > cloudTs + 1_500L
+                                if (needsUpload && localProj.id !in locallyDeletedProjectIds) {
+                                    projectCloudRepository.upsertProjectBackup(ownerUid, localProj).onSuccess {
+                                        syncedProjectTimestamps[localProj.id] = localProj.updatedAt
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Cloud project listener ended with warning", e)
+                }
+            }
+
+            // Whenever connectivity comes back, flush any projects created/edited while offline
+            launch {
+                networkMonitor.isOnline.collect { online ->
+                    if (online) {
+                        syncPendingOfflineProjects()
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun syncPendingOfflineProjects() {
+        if (ownerUid.isBlank() || !networkMonitor.isCurrentlyOnline()) return
+        val localList = runCatching { projectRepository.projects.first() }.getOrDefault(emptyList())
+        for (localProj in localList) {
+            if (localProj.id in locallyDeletedProjectIds) continue
+            val syncedTs = syncedProjectTimestamps[localProj.id] ?: 0L
+            val notBackedYet = localProj.id !in _cloudBackedProjectIds.value
+            if (notBackedYet || localProj.updatedAt > syncedTs + 1_500L) {
+                projectCloudRepository.upsertProjectBackup(ownerUid, localProj).onSuccess {
+                    syncedProjectTimestamps[localProj.id] = localProj.updatedAt
+                    _cloudBackedProjectIds.value = _cloudBackedProjectIds.value + localProj.id
+                }
+            }
+        }
+    }
+
+    private fun scheduleCloudBackup(project: VideoProject) {
+        if (ownerUid.isBlank()) return
+        cloudSyncJobs[project.id]?.cancel()
+        cloudSyncJobs[project.id] = viewModelScope.launch {
+            kotlinx.coroutines.delay(1_200L)
+            if (networkMonitor.isCurrentlyOnline() && project.id !in locallyDeletedProjectIds) {
+                projectCloudRepository.upsertProjectBackup(ownerUid, project).onSuccess {
+                    syncedProjectTimestamps[project.id] = project.updatedAt
+                    _cloudBackedProjectIds.value = _cloudBackedProjectIds.value + project.id
+                }
+            }
+        }
+    }
+
+    private fun refreshWaveformForProject(project: VideoProject?) {
+        val uriStr = project?.effectiveAudioUri
+        if (uriStr.isNullOrBlank()) {
+            waveformJob?.cancel()
+            _waveformPeaks.value = emptyList()
+            return
+        }
+        waveformCache[uriStr]?.let { cached ->
+            _waveformPeaks.value = cached
+            return
+        }
+        waveformJob?.cancel()
+        _waveformPeaks.value = emptyList()
+        waveformJob = viewModelScope.launch {
+            val peaks = AudioWaveformExtractor.extractWaveformPeaks(appContext, Uri.parse(uriStr), bucketCount = 96)
+            if (peaks.isNotEmpty()) {
+                if (waveformCache.size >= 8) {
+                    val firstKey = waveformCache.keys.firstOrNull()
+                    if (firstKey != null) waveformCache.remove(firstKey)
+                }
+                waveformCache[uriStr] = peaks
+            }
+            if (_activeProject.value?.effectiveAudioUri == uriStr) {
+                _waveformPeaks.value = peaks
+            }
+        }
     }
 
     private fun clearSyncUndoHistory() {
@@ -152,12 +330,15 @@ class NexaAppViewModel(application: Application) : AndroidViewModel(application)
             val cleanName = name.trim().ifBlank { "Proyecto NEXA17" }
             val created = VideoProject(
                 name = cleanName,
+                ownerUid = ownerUid,
                 aspectRatio = aspectRatio,
                 exportQuality = quality,
                 subtitleStyle = SubtitleStyle.forPreset(preset)
             )
             val saved = projectRepository.saveProject(created)
             _activeProject.value = saved
+            refreshWaveformForProject(saved)
+            scheduleCloudBackup(saved)
             clearSyncUndoHistory()
             _syncState.value = SyncUiState.Idle
             videoExportManager.resetState()
@@ -170,9 +351,16 @@ class NexaAppViewModel(application: Application) : AndroidViewModel(application)
             val loaded = projectRepository.getProject(projectId)
             if (loaded != null) {
                 _activeProject.value = loaded
+                refreshWaveformForProject(loaded)
                 clearSyncUndoHistory()
                 _syncState.value = SyncUiState.Idle
-                videoExportManager.resetState()
+                val (w, h) = loaded.aspectRatio.dimensionsFor(loaded.exportQuality)
+                videoExportManager.restoreCompletedExport(
+                    filePath = loaded.lastExportPath,
+                    fallbackDurationMs = loaded.effectiveDurationMs,
+                    width = w,
+                    height = h
+                )
                 onLoaded(loaded)
             } else {
                 showMessage("No se encontró el proyecto seleccionado.")
@@ -182,17 +370,46 @@ class NexaAppViewModel(application: Application) : AndroidViewModel(application)
 
     fun duplicateProject(project: VideoProject) {
         viewModelScope.launch {
-            projectRepository.duplicateProject(project)
+            val copy = projectRepository.duplicateProject(project)
+            scheduleCloudBackup(copy)
             showMessage("Proyecto duplicado: ${project.name} (Copia)")
+        }
+    }
+
+    fun renameProject(projectId: String, newName: String) {
+        val cleanName = newName.trim()
+        if (cleanName.isBlank()) {
+            showMessage("El nombre del proyecto no puede estar vacío.")
+            return
+        }
+        viewModelScope.launch {
+            val target = projectRepository.getProject(projectId)
+                ?: _activeProject.value?.takeIf { it.id == projectId }
+                ?: return@launch
+            val updated = target.copy(name = cleanName, updatedAt = System.currentTimeMillis())
+            val saved = projectRepository.saveProject(updated)
+            scheduleCloudBackup(saved)
+            if (_activeProject.value?.id == projectId) {
+                _activeProject.value = saved
+            }
+            showMessage("Proyecto renombrado a \"$cleanName\".")
         }
     }
 
     fun deleteProject(projectId: String) {
         viewModelScope.launch {
+            locallyDeletedProjectIds.add(projectId)
+            cloudSyncJobs[projectId]?.cancel()
             projectRepository.deleteProject(projectId)
+            if (ownerUid.isNotBlank()) {
+                projectCloudRepository.deleteProjectBackup(ownerUid, projectId)
+            }
+            _cloudBackedProjectIds.value = _cloudBackedProjectIds.value - projectId
             if (_activeProject.value?.id == projectId) {
                 _activeProject.value = null
+                refreshWaveformForProject(null)
             }
+            cleanupOrphanedImportedMedia()
             showMessage("Proyecto eliminado.")
         }
     }
@@ -202,6 +419,11 @@ class NexaAppViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val saved = projectRepository.saveProject(current)
             _activeProject.value = saved
+            if (ownerUid.isNotBlank() && networkMonitor.isCurrentlyOnline()) {
+                projectCloudRepository.upsertProjectBackup(ownerUid, saved).onSuccess {
+                    _cloudBackedProjectIds.value = _cloudBackedProjectIds.value + saved.id
+                }
+            }
             showMessage("Proyecto guardado correctamente.")
         }
     }
@@ -213,16 +435,20 @@ class NexaAppViewModel(application: Application) : AndroidViewModel(application)
                 val persistedUri = persistOrCopyMediaUri(uri, prefix = "video", fallbackExt = "mp4")
                 val probe = AudioTrackExtractor.probeMedia(appContext, persistedUri)
                 mutateActiveProject { project ->
+                    // Preserve external audio trim when the user swaps only the background video clip
+                    val preserveTrim = !project.useOriginalAudio && !project.audioUri.isNullOrBlank()
                     project.copy(
                         videoUri = persistedUri.toString(),
                         videoDisplayName = probe.displayName,
                         videoDurationMs = probe.durationMs,
                         videoWidth = probe.width,
                         videoHeight = probe.height,
-                        trimStartMs = 0L,
-                        trimEndMs = 0L
+                        trimStartMs = if (preserveTrim) project.trimStartMs else 0L,
+                        trimEndMs = if (preserveTrim) project.trimEndMs else 0L
                     )
                 }
+                refreshWaveformForProject(_activeProject.value)
+                cleanupOrphanedImportedMedia()
                 showMessage("Video importado: ${probe.displayName}")
             } catch (e: Exception) {
                 Log.e(TAG, "Error importing video", e)
@@ -231,6 +457,17 @@ class NexaAppViewModel(application: Application) : AndroidViewModel(application)
                 _isProbingMedia.value = false
             }
         }
+    }
+
+    private fun clampTrimToDuration(
+        trimStartMs: Long,
+        trimEndMs: Long,
+        durationMs: Long
+    ): Pair<Long, Long> {
+        if (durationMs <= 0L) return 0L to 0L
+        val safeStart = trimStartMs.coerceIn(0L, (durationMs - 500L).coerceAtLeast(0L))
+        val safeEnd = if (trimEndMs <= safeStart) 0L else trimEndMs.coerceAtMost(durationMs)
+        return safeStart to safeEnd
     }
 
     fun importAudioUri(uri: Uri) {
@@ -249,6 +486,8 @@ class NexaAppViewModel(application: Application) : AndroidViewModel(application)
                         trimEndMs = 0L
                     )
                 }
+                refreshWaveformForProject(_activeProject.value)
+                cleanupOrphanedImportedMedia()
                 showMessage("Audio importado: ${probe.displayName}")
             } catch (e: Exception) {
                 Log.e(TAG, "Error importing audio", e)
@@ -262,33 +501,55 @@ class NexaAppViewModel(application: Application) : AndroidViewModel(application)
     fun setUseOriginalAudio(useOriginal: Boolean) {
         mutateActiveProject { project ->
             val effectiveOriginal = if (project.videoUri == null) false else useOriginal
-            project.copy(useOriginalAudio = effectiveOriginal)
+            val masterDur = if (effectiveOriginal) project.videoDurationMs else project.audioDurationMs
+            val (safeStart, safeEnd) = clampTrimToDuration(project.trimStartMs, project.trimEndMs, masterDur)
+            project.copy(
+                useOriginalAudio = effectiveOriginal,
+                trimStartMs = safeStart,
+                trimEndMs = safeEnd
+            )
         }
+        refreshWaveformForProject(_activeProject.value)
     }
 
     fun clearVideo() {
         mutateActiveProject { project ->
+            val preserveExternalTrim = !project.useOriginalAudio && project.audioUri != null
+            val (safeStart, safeEnd) = if (preserveExternalTrim) {
+                project.trimStartMs to project.trimEndMs
+            } else {
+                clampTrimToDuration(0L, 0L, project.audioDurationMs)
+            }
             project.copy(
                 videoUri = null,
                 videoDisplayName = null,
                 videoDurationMs = 0L,
                 videoWidth = 0,
                 videoHeight = 0,
-                useOriginalAudio = false
+                useOriginalAudio = false,
+                trimStartMs = safeStart,
+                trimEndMs = safeEnd
             )
         }
+        refreshWaveformForProject(_activeProject.value)
+        viewModelScope.launch { cleanupOrphanedImportedMedia() }
         showMessage("Video removido. Puedes continuar solo con audio.")
     }
 
     fun clearAudio() {
         mutateActiveProject { project ->
+            val (safeStart, safeEnd) = clampTrimToDuration(0L, 0L, project.videoDurationMs)
             project.copy(
                 audioUri = null,
                 audioDisplayName = null,
                 audioDurationMs = 0L,
-                useOriginalAudio = project.videoUri != null
+                useOriginalAudio = project.videoUri != null,
+                trimStartMs = safeStart,
+                trimEndMs = safeEnd
             )
         }
+        refreshWaveformForProject(_activeProject.value)
+        viewModelScope.launch { cleanupOrphanedImportedMedia() }
         showMessage("Audio externo removido.")
     }
 
@@ -304,6 +565,7 @@ class NexaAppViewModel(application: Application) : AndroidViewModel(application)
                         backgroundImageDisplayName = probe.displayName
                     )
                 }
+                cleanupOrphanedImportedMedia()
                 showMessage("Imagen de fondo agregada: ${probe.displayName}")
             } catch (e: Exception) {
                 Log.e(TAG, "Error importing background image", e)
@@ -321,6 +583,7 @@ class NexaAppViewModel(application: Application) : AndroidViewModel(application)
                 backgroundImageDisplayName = null
             )
         }
+        viewModelScope.launch { cleanupOrphanedImportedMedia() }
         showMessage("Imagen de fondo removida.")
     }
 
@@ -331,26 +594,293 @@ class NexaAppViewModel(application: Application) : AndroidViewModel(application)
     private val _isTranslating = MutableStateFlow(false)
     val isTranslating: StateFlow<Boolean> = _isTranslating.asStateFlow()
 
-    private val translationModel by lazy {
-        Firebase.ai.generativeModel("gemini-3.8-flash")
+    private val translationModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.LOW
+                }
+                maxOutputTokens = 4096
+            }
+        )
+    }
+
+    private val translationFallbackModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.MINIMAL
+                }
+                maxOutputTokens = 4096
+            }
+        )
     }
 
     fun updateTrimRange(startMs: Long, endMs: Long) {
+        val prev = _activeProject.value ?: return
+        val oldTrimStart = if (prev.isTrimmed) prev.resolvedTrimStartMs else 0L
+        var shiftedCount = 0
+
         mutateActiveProject { project ->
             val maxDur = project.rawDurationMs
             val safeStart = if (maxDur > 0L) startMs.coerceIn(0L, (maxDur - 500L).coerceAtLeast(0L)) else startMs.coerceAtLeast(0L)
             val safeEnd = if (maxDur > 0L) endMs.coerceIn((safeStart + 500L).coerceAtMost(maxDur), maxDur) else endMs
-            project.copy(trimStartMs = safeStart, trimEndMs = safeEnd)
+
+            val tempUpdated = project.copy(trimStartMs = safeStart, trimEndMs = safeEnd)
+            val newTrimStart = if (tempUpdated.isTrimmed) tempUpdated.resolvedTrimStartMs else 0L
+            val delta = oldTrimStart - newTrimStart
+
+            if (tempUpdated.phrases.isNotEmpty() && (delta != 0L || tempUpdated.isTrimmed != project.isTrimmed)) {
+                pushSyncUndoSnapshot(tempUpdated.phrases)
+                val shifted = SyncValidator.shiftAllPhrases(
+                    phrases = tempUpdated.phrases,
+                    deltaMs = delta,
+                    audioDurationMs = tempUpdated.effectiveDurationMs
+                )
+                val validated = SyncValidator.validateAndClean(
+                    rawPhrases = shifted,
+                    rawLyrics = tempUpdated.rawLyrics.ifBlank { tempUpdated.spanishLyrics },
+                    audioDurationMs = tempUpdated.effectiveDurationMs
+                )
+                shiftedCount = validated.phrases.size
+                tempUpdated.copy(
+                    phrases = validated.phrases,
+                    syncDiagnostics = validated.diagnostics
+                )
+            } else {
+                tempUpdated
+            }
+        }
+        if (shiftedCount > 0) {
+            showMessage("Recorte actualizado: tiempos de $shiftedCount frases ajustados automáticamente.")
         }
     }
 
     fun resetTrimRange() {
-        mutateActiveProject { it.copy(trimStartMs = 0L, trimEndMs = 0L) }
-        showMessage("Recorte restablecido a duración completa.")
+        val prev = _activeProject.value ?: return
+        val oldTrimStart = if (prev.isTrimmed) prev.resolvedTrimStartMs else 0L
+        var shiftedCount = 0
+        mutateActiveProject { project ->
+            val tempUpdated = project.copy(trimStartMs = 0L, trimEndMs = 0L)
+            if (tempUpdated.phrases.isNotEmpty() && oldTrimStart != 0L) {
+                pushSyncUndoSnapshot(tempUpdated.phrases)
+                val shifted = SyncValidator.shiftAllPhrases(
+                    phrases = tempUpdated.phrases,
+                    deltaMs = oldTrimStart,
+                    audioDurationMs = tempUpdated.effectiveDurationMs
+                )
+                val validated = SyncValidator.validateAndClean(
+                    rawPhrases = shifted,
+                    rawLyrics = tempUpdated.rawLyrics.ifBlank { tempUpdated.spanishLyrics },
+                    audioDurationMs = tempUpdated.effectiveDurationMs
+                )
+                shiftedCount = validated.phrases.size
+                tempUpdated.copy(
+                    phrases = validated.phrases,
+                    syncDiagnostics = validated.diagnostics
+                )
+            } else {
+                tempUpdated
+            }
+        }
+        if (shiftedCount > 0) {
+            showMessage("Recorte restablecido y tiempos de $shiftedCount frases ajustados.")
+        } else {
+            showMessage("Recorte restablecido a duración completa.")
+        }
     }
 
     fun updateRawLyrics(lyrics: String) {
         mutateActiveProject { it.copy(rawLyrics = lyrics) }
+    }
+
+    fun applyEditedLyricsKeepingTiming() {
+        val project = _activeProject.value ?: return
+        val newLines = project.primaryLyricLines
+        if (project.phrases.isEmpty() || newLines.size != project.phrases.size) {
+            showMessage("El número de líneas cambió; usa Sincronizar para alinear la nueva letra.")
+            return
+        }
+        pushSyncUndoSnapshot(project.phrases)
+        val updatedPhrases = project.phrases.mapIndexed { idx, phrase ->
+            val newText = newLines[idx]
+            val rebuiltWords = buildSyllableWeightedWords(
+                text = newText,
+                startMs = phrase.startMs,
+                endMs = phrase.endMs,
+                confidence = phrase.confidence
+            )
+            val esText = project.spanishLyrics.lines()
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .getOrNull(idx)
+                ?: phrase.translationText
+            val rebuiltEsWords = if (!esText.isNullOrBlank()) {
+                SyncValidator.alignTranslationWordsToPrimary(
+                    translationText = esText,
+                    primaryWords = rebuiltWords,
+                    phraseStartMs = phrase.startMs,
+                    phraseEndMs = phrase.endMs,
+                    confidence = phrase.confidence
+                )
+            } else {
+                emptyList()
+            }
+            phrase.copy(
+                text = newText,
+                words = rebuiltWords,
+                translationText = esText,
+                translationWords = rebuiltEsWords,
+                warning = null
+            )
+        }
+        val validated = SyncValidator.validateAndClean(
+            rawPhrases = updatedPhrases,
+            rawLyrics = project.rawLyrics.ifBlank { project.spanishLyrics },
+            audioDurationMs = project.effectiveDurationMs
+        )
+        mutateActiveProject { current ->
+            current.copy(
+                phrases = validated.phrases,
+                syncDiagnostics = validated.diagnostics
+            )
+        }
+        showMessage("Texto actualizado en ${validated.phrases.size} frases conservando tus tiempos.")
+    }
+
+    fun transcribeAudioLyricsWithAi() {
+        val project = _activeProject.value ?: return
+        val audioUriStr = project.effectiveAudioUri
+        if (audioUriStr.isNullOrBlank()) {
+            showMessage("Primero importa un video MP4 o un audio (MP3, WAV, M4A).")
+            return
+        }
+        if (!networkMonitor.isCurrentlyOnline()) {
+            showMessage("Se requiere conexión a Internet para transcribir el audio con IA.")
+            return
+        }
+        if (_isTranscribingAudio.value) return
+
+        viewModelScope.launch {
+            _isTranscribingAudio.value = true
+            try {
+                val trimStart = if (project.isTrimmed) project.resolvedTrimStartMs else 0L
+                val trimEnd = if (project.isTrimmed) project.resolvedTrimEndMs else 0L
+                val payload = AudioTrackExtractor.extractAudioForCloud(
+                    context = appContext,
+                    sourceUri = Uri.parse(audioUriStr),
+                    trimStartMs = trimStart,
+                    trimEndMs = trimEnd
+                )
+                val transcribeContent = content {
+                    inlineData(payload.bytes, payload.mimeType)
+                    text(
+                        "Transcribe únicamente la letra cantada o hablada de este audio, en su idioma original.\n" +
+                            "Reglas estrictas:\n" +
+                            "- Escribe UNA frase o verso por línea.\n" +
+                            "- NO agregues marcas de tiempo [00:00], numeración, títulos, notas ni explicaciones.\n" +
+                            "- Respeta saltos de línea naturales según el ritmo de la canción."
+                    )
+                }
+                val transcript = streamMultimodalWithFailover(transcribeContent)
+                    .lines()
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .joinToString("\n")
+                if (transcript.isBlank()) {
+                    showMessage("No se detectó voz cantada o hablada clara en el audio.")
+                } else {
+                    updateRawLyrics(transcript)
+                    val lineCount = transcript.lines().count { it.isNotBlank() }
+                    showMessage("Letra extraída del audio ($lineCount líneas).")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Audio transcription failed", e)
+                showMessage("Error al transcribir audio: ${e.localizedMessage ?: "verifica tu conexión."}")
+            } finally {
+                _isTranscribingAudio.value = false
+            }
+        }
+    }
+
+    private suspend fun streamMultimodalWithFailover(promptContent: Content): String {
+        suspend fun streamFrom(model: GenerativeModel, timeoutMs: Long): String {
+            return withTimeout(timeoutMs) {
+                val sb = StringBuilder()
+                model.generateContentStream(promptContent).collect { chunk ->
+                    chunk.text?.let { sb.append(it) }
+                }
+                sb.toString()
+            }
+        }
+
+        return try {
+            streamFrom(translationModel, 25_000L)
+        } catch (e: Exception) {
+            if (e is CancellationException && e !is TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                throw e
+            }
+            val msg = e.message.orEmpty()
+            val transient = e is TimeoutCancellationException ||
+                e is RequestTimeoutException ||
+                e is QuotaExceededException ||
+                (e is ServerException && (msg.contains("429") || msg.contains("503") || msg.contains("504") ||
+                    msg.contains("overloaded", ignoreCase = true) || msg.contains("unavailable", ignoreCase = true)))
+            if (!transient) throw e
+            Log.w(TAG, "Primary transcription model transient failure; falling back to gemini-3.5-flash-lite", e)
+            streamFrom(translationFallbackModel, 35_000L)
+        }
+    }
+
+    fun importLyricsFileContent(content: String) {
+        val project = _activeProject.value ?: return
+        val parsed = SubtitleFileCodec.detectAndParseTimedLyrics(
+            content = content,
+            audioDurationMs = project.effectiveDurationMs
+        )
+        if (parsed != null) {
+            if (project.phrases.isNotEmpty()) {
+                pushSyncUndoSnapshot(project.phrases)
+            }
+            val validated = SyncValidator.validateAndClean(
+                rawPhrases = parsed.phrases,
+                rawLyrics = parsed.rawPrimaryLyrics,
+                audioDurationMs = project.effectiveDurationMs
+            )
+            val finalSpanish = parsed.rawSpanishLyrics.ifBlank { project.spanishLyrics }
+            val finalPhrases = if (parsed.rawSpanishLyrics.isBlank() && finalSpanish.isNotBlank()) {
+                attachSpanishTranslations(
+                    phrases = validated.phrases,
+                    spanishLyrics = finalSpanish,
+                    preserveExistingAiTranslation = true
+                )
+            } else {
+                validated.phrases
+            }
+            mutateActiveProject { current ->
+                current.copy(
+                    rawLyrics = parsed.rawPrimaryLyrics,
+                    spanishLyrics = finalSpanish,
+                    phrases = finalPhrases,
+                    syncDiagnostics = validated.diagnostics,
+                    syncEngineUsed = SyncEngineType.MANUAL
+                )
+            }
+            _syncState.value = SyncUiState.Success(
+                engineUsed = SyncEngineType.MANUAL,
+                phraseCount = finalPhrases.size,
+                wordCount = finalPhrases.sumOf { it.words.size }
+            )
+            showMessage("Archivo .${parsed.formatLabel} importado con ${finalPhrases.size} frases sincronizadas.")
+        } else {
+            updateRawLyrics(content.trim())
+            showMessage("Letra importada desde archivo.")
+        }
     }
 
     fun updateSpanishLyrics(spanish: String) {
@@ -385,9 +915,7 @@ class NexaAppViewModel(application: Application) : AndroidViewModel(application)
                     appendLine()
                     sourceLines.forEach { appendLine(it) }
                 }
-                val translated = kotlinx.coroutines.withTimeout(30_000L) {
-                    translationModel.generateContent(prompt).text
-                }?.trim().orEmpty()
+                val translated = streamTranslationWithFailover(prompt).trim()
                 if (translated.isBlank()) {
                     showMessage("No se recibió traducción. Inténtalo de nuevo.")
                 } else {
@@ -402,6 +930,36 @@ class NexaAppViewModel(application: Application) : AndroidViewModel(application)
             } finally {
                 _isTranslating.value = false
             }
+        }
+    }
+
+    private suspend fun streamTranslationWithFailover(prompt: String): String {
+        suspend fun streamFrom(model: GenerativeModel, timeoutMs: Long): String {
+            return withTimeout(timeoutMs) {
+                val sb = StringBuilder()
+                model.generateContentStream(prompt).collect { chunk ->
+                    chunk.text?.let { sb.append(it) }
+                }
+                sb.toString()
+            }
+        }
+
+        return try {
+            streamFrom(translationModel, 15_000L)
+        } catch (e: Exception) {
+            if (e is CancellationException && e !is TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                throw e
+            }
+            val msg = e.message.orEmpty()
+            val transient = e is TimeoutCancellationException ||
+                e is RequestTimeoutException ||
+                e is QuotaExceededException ||
+                (e is ServerException && (msg.contains("429") || msg.contains("503") || msg.contains("504") ||
+                    msg.contains("overloaded", ignoreCase = true) || msg.contains("unavailable", ignoreCase = true)))
+            if (!transient) throw e
+            Log.w(TAG, "Primary translation model transient failure; falling back to gemini-3.5-flash-lite", e)
+            streamFrom(translationFallbackModel, 25_000L)
         }
     }
 
@@ -432,6 +990,24 @@ class NexaAppViewModel(application: Application) : AndroidViewModel(application)
 
     fun updateExportQuality(quality: ExportQuality) {
         mutateActiveProject { it.copy(exportQuality = quality) }
+    }
+
+    fun updateVideoFitMode(fitMode: VideoFitMode) {
+        mutateActiveProject { it.copy(videoFitMode = fitMode) }
+    }
+
+    fun updateAudioMix(
+        volumePercent: Float? = null,
+        fadeInMs: Long? = null,
+        fadeOutMs: Long? = null
+    ) {
+        mutateActiveProject { project ->
+            project.copy(
+                audioVolumePercent = volumePercent?.coerceIn(0f, 1.5f) ?: project.audioVolumePercent,
+                audioFadeInMs = fadeInMs?.coerceIn(0L, 10_000L) ?: project.audioFadeInMs,
+                audioFadeOutMs = fadeOutMs?.coerceIn(0L, 10_000L) ?: project.audioFadeOutMs
+            )
+        }
     }
 
     fun runIntelligentSync(forceEngine: SyncEngineType? = null) {
@@ -553,10 +1129,11 @@ class NexaAppViewModel(application: Application) : AndroidViewModel(application)
                 val resolvedWords = if (aiText != null && phrase.translationWords.isNotEmpty()) {
                     phrase.translationWords
                 } else {
-                    buildSyllableWeightedWords(
-                        text = resolvedText,
-                        startMs = phrase.startMs,
-                        endMs = phrase.endMs,
+                    SyncValidator.alignTranslationWordsToPrimary(
+                        translationText = resolvedText,
+                        primaryWords = phrase.words,
+                        phraseStartMs = phrase.startMs,
+                        phraseEndMs = phrase.endMs,
                         confidence = phrase.confidence
                     )
                 }
@@ -785,11 +1362,24 @@ class NexaAppViewModel(application: Application) : AndroidViewModel(application)
         val phraseStart = minOf(phrase.startMs, updatedWords.minOf { it.startMs })
         val phraseEnd = maxOf(phrase.endMs, updatedWords.maxOf { it.endMs })
 
+        val updatedTranslationWords = if (!phrase.translationText.isNullOrBlank()) {
+            SyncValidator.alignTranslationWordsToPrimary(
+                translationText = phrase.translationText,
+                primaryWords = updatedWords,
+                phraseStartMs = phraseStart,
+                phraseEndMs = phraseEnd,
+                confidence = phrase.confidence
+            )
+        } else {
+            phrase.translationWords
+        }
+
         val updatedPhrases = project.phrases.toMutableList().apply {
             this[phraseIndex] = phrase.copy(
                 startMs = phraseStart,
                 endMs = phraseEnd,
-                words = updatedWords
+                words = updatedWords,
+                translationWords = updatedTranslationWords
             )
         }
 
@@ -846,6 +1436,289 @@ class NexaAppViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun updatePhraseText(phraseIndex: Int, newPrimaryText: String, newTranslationText: String) {
+        val project = _activeProject.value ?: return
+        if (phraseIndex !in project.phrases.indices) return
+        val cleanPrimary = newPrimaryText.trim()
+        if (cleanPrimary.isBlank()) {
+            showMessage("El texto de la frase no puede quedar vacío.")
+            return
+        }
+        val cleanTranslation = newTranslationText.trim().takeIf { it.isNotBlank() }
+        pushSyncUndoSnapshot(project.phrases)
+
+        val target = project.phrases[phraseIndex]
+        val rebuiltWords = buildSyllableWeightedWords(
+            text = cleanPrimary,
+            startMs = target.startMs,
+            endMs = target.endMs,
+            confidence = 1f
+        )
+        val rebuiltEsWords = cleanTranslation?.let { es ->
+            SyncValidator.alignTranslationWordsToPrimary(
+                translationText = es,
+                primaryWords = rebuiltWords,
+                phraseStartMs = target.startMs,
+                phraseEndMs = target.endMs,
+                confidence = 1f
+            )
+        } ?: emptyList()
+
+        val updatedPhrases = project.phrases.toMutableList().apply {
+            this[phraseIndex] = target.copy(
+                text = cleanPrimary,
+                words = rebuiltWords,
+                translationText = cleanTranslation,
+                translationWords = rebuiltEsWords,
+                confidence = 1f,
+                warning = null
+            )
+        }
+        val updatedRawLyrics = updatedPhrases.joinToString("\n") { it.text }
+        val hasAnyTranslation = updatedPhrases.any { !it.translationText.isNullOrBlank() }
+        val updatedSpanish = if (hasAnyTranslation) {
+            updatedPhrases.joinToString("\n") { it.translationText.orEmpty() }
+        } else {
+            ""
+        }
+        val validated = SyncValidator.validateAndClean(
+            rawPhrases = updatedPhrases,
+            rawLyrics = updatedRawLyrics,
+            audioDurationMs = project.effectiveDurationMs
+        )
+        mutateActiveProject { current ->
+            current.copy(
+                rawLyrics = updatedRawLyrics,
+                spanishLyrics = updatedSpanish,
+                phrases = validated.phrases,
+                syncDiagnostics = validated.diagnostics
+            )
+        }
+        showMessage("Frase #${phraseIndex + 1} actualizada.")
+    }
+
+    fun deletePhrase(phraseIndex: Int) {
+        val project = _activeProject.value ?: return
+        if (phraseIndex !in project.phrases.indices) return
+        pushSyncUndoSnapshot(project.phrases)
+
+        val remaining = project.phrases.toMutableList().apply {
+            removeAt(phraseIndex)
+        }
+        val updatedRawLyrics = remaining.joinToString("\n") { it.text }
+        val hasAnyTranslation = remaining.any { !it.translationText.isNullOrBlank() }
+        val updatedSpanish = if (hasAnyTranslation) {
+            remaining.joinToString("\n") { it.translationText.orEmpty() }
+        } else {
+            ""
+        }
+
+        if (remaining.isEmpty()) {
+            mutateActiveProject { current ->
+                current.copy(
+                    rawLyrics = "",
+                    spanishLyrics = "",
+                    phrases = emptyList(),
+                    syncDiagnostics = emptyList(),
+                    syncEngineUsed = SyncEngineType.NONE
+                )
+            }
+        } else {
+            val validated = SyncValidator.validateAndClean(
+                rawPhrases = remaining,
+                rawLyrics = updatedRawLyrics,
+                audioDurationMs = project.effectiveDurationMs
+            )
+            mutateActiveProject { current ->
+                current.copy(
+                    rawLyrics = updatedRawLyrics,
+                    spanishLyrics = updatedSpanish,
+                    phrases = validated.phrases,
+                    syncDiagnostics = validated.diagnostics
+                )
+            }
+        }
+        showMessage("Frase eliminada. Puedes deshacer si lo necesitas.")
+    }
+
+    fun splitPhrase(phraseIndex: Int) {
+        val project = _activeProject.value ?: return
+        if (phraseIndex !in project.phrases.indices) return
+        val target = project.phrases[phraseIndex]
+        val tokens = target.text.split(WHITESPACE_REGEX).filter { it.isNotBlank() }
+        if (tokens.size < 2) {
+            showMessage("La frase necesita al menos 2 palabras para dividirse.")
+            return
+        }
+        pushSyncUndoSnapshot(project.phrases)
+
+        val splitIdx = (tokens.size / 2).coerceIn(1, tokens.lastIndex)
+        val firstText = tokens.subList(0, splitIdx).joinToString(" ")
+        val secondText = tokens.subList(splitIdx, tokens.size).joinToString(" ")
+
+        val safeStart = target.startMs
+        val safeEnd = target.endMs.coerceAtLeast(safeStart + 260L)
+        val rawMid = if (target.words.size == tokens.size) {
+            val leftEnd = target.words[splitIdx - 1].endMs
+            val rightStart = target.words[splitIdx].startMs
+            (leftEnd + rightStart) / 2L
+        } else {
+            safeStart + (((safeEnd - safeStart) * splitIdx) / tokens.size)
+        }
+        val midMs = rawMid.coerceIn(safeStart + 120L, (safeEnd - 120L).coerceAtLeast(safeStart + 120L))
+
+        val firstWords = if (target.words.size == tokens.size) {
+            target.words.subList(0, splitIdx).map {
+                val ws = it.startMs.coerceIn(safeStart, midMs)
+                val we = it.endMs.coerceIn(ws + 40L, midMs.coerceAtLeast(ws + 40L))
+                it.copy(startMs = ws, endMs = we)
+            }
+        } else {
+            buildSyllableWeightedWords(firstText, safeStart, midMs, target.confidence)
+        }
+
+        val secondWords = if (target.words.size == tokens.size) {
+            target.words.subList(splitIdx, tokens.size).map {
+                val ws = it.startMs.coerceIn(midMs, safeEnd)
+                val we = it.endMs.coerceIn(ws + 40L, safeEnd.coerceAtLeast(ws + 40L))
+                it.copy(startMs = ws, endMs = we)
+            }
+        } else {
+            buildSyllableWeightedWords(secondText, midMs, safeEnd, target.confidence)
+        }
+
+        val esTokens = target.translationText.orEmpty()
+            .split(WHITESPACE_REGEX)
+            .filter { it.isNotBlank() }
+        val firstEsText: String?
+        val secondEsText: String?
+        if (esTokens.size >= 2) {
+            val esSplit = ((esTokens.size * splitIdx) / tokens.size).coerceIn(1, esTokens.lastIndex)
+            firstEsText = esTokens.subList(0, esSplit).joinToString(" ")
+            secondEsText = esTokens.subList(esSplit, esTokens.size).joinToString(" ")
+        } else {
+            firstEsText = target.translationText?.takeIf { it.isNotBlank() }
+            secondEsText = null
+        }
+
+        val firstEsWords = firstEsText?.let { es ->
+            SyncValidator.alignTranslationWordsToPrimary(es, firstWords, safeStart, midMs, target.confidence)
+        } ?: emptyList()
+        val secondEsWords = secondEsText?.let { es ->
+            SyncValidator.alignTranslationWordsToPrimary(es, secondWords, midMs, safeEnd, target.confidence)
+        } ?: emptyList()
+
+        val firstPhrase = target.copy(
+            text = firstText,
+            startMs = safeStart,
+            endMs = midMs,
+            words = firstWords,
+            translationText = firstEsText,
+            translationWords = firstEsWords,
+            warning = null
+        )
+        val secondPhrase = LyricPhrase(
+            text = secondText,
+            startMs = midMs,
+            endMs = safeEnd,
+            words = secondWords,
+            confidence = target.confidence,
+            translationText = secondEsText,
+            translationWords = secondEsWords
+        )
+
+        val updatedPhrases = project.phrases.toMutableList().apply {
+            removeAt(phraseIndex)
+            add(phraseIndex, secondPhrase)
+            add(phraseIndex, firstPhrase)
+        }
+        val updatedRawLyrics = updatedPhrases.joinToString("\n") { it.text }
+        val hasAnyTranslation = updatedPhrases.any { !it.translationText.isNullOrBlank() }
+        val updatedSpanish = if (hasAnyTranslation) {
+            updatedPhrases.joinToString("\n") { it.translationText.orEmpty() }
+        } else {
+            ""
+        }
+        val validated = SyncValidator.validateAndClean(
+            rawPhrases = updatedPhrases,
+            rawLyrics = updatedRawLyrics,
+            audioDurationMs = project.effectiveDurationMs
+        )
+        mutateActiveProject { current ->
+            current.copy(
+                rawLyrics = updatedRawLyrics,
+                spanishLyrics = updatedSpanish,
+                phrases = validated.phrases,
+                syncDiagnostics = validated.diagnostics
+            )
+        }
+        showMessage("Frase #${phraseIndex + 1} dividida en dos líneas.")
+    }
+
+    fun mergePhraseWithNext(phraseIndex: Int) {
+        val project = _activeProject.value ?: return
+        if (phraseIndex !in 0 until project.phrases.lastIndex) return
+        pushSyncUndoSnapshot(project.phrases)
+
+        val first = project.phrases[phraseIndex]
+        val second = project.phrases[phraseIndex + 1]
+        val mergedText = "${first.text.trim()} ${second.text.trim()}".trim()
+        val mergedTranslation = listOfNotNull(
+            first.translationText?.trim()?.takeIf { it.isNotBlank() },
+            second.translationText?.trim()?.takeIf { it.isNotBlank() }
+        ).joinToString(" ").takeIf { it.isNotBlank() }
+
+        val mergedStart = first.startMs
+        val mergedEnd = second.endMs.coerceAtLeast(mergedStart + 120L)
+        val mergedWords = first.words + second.words
+        val mergedEsWords = mergedTranslation?.let { es ->
+            SyncValidator.alignTranslationWordsToPrimary(
+                translationText = es,
+                primaryWords = mergedWords,
+                phraseStartMs = mergedStart,
+                phraseEndMs = mergedEnd,
+                confidence = minOf(first.confidence, second.confidence)
+            )
+        } ?: emptyList()
+
+        val mergedPhrase = first.copy(
+            text = mergedText,
+            startMs = mergedStart,
+            endMs = mergedEnd,
+            words = mergedWords,
+            translationText = mergedTranslation,
+            translationWords = mergedEsWords,
+            confidence = minOf(first.confidence, second.confidence),
+            warning = null
+        )
+
+        val updatedPhrases = project.phrases.toMutableList().apply {
+            removeAt(phraseIndex + 1)
+            this[phraseIndex] = mergedPhrase
+        }
+        val updatedRawLyrics = updatedPhrases.joinToString("\n") { it.text }
+        val hasAnyTranslation = updatedPhrases.any { !it.translationText.isNullOrBlank() }
+        val updatedSpanish = if (hasAnyTranslation) {
+            updatedPhrases.joinToString("\n") { it.translationText.orEmpty() }
+        } else {
+            ""
+        }
+        val validated = SyncValidator.validateAndClean(
+            rawPhrases = updatedPhrases,
+            rawLyrics = updatedRawLyrics,
+            audioDurationMs = project.effectiveDurationMs
+        )
+        mutateActiveProject { current ->
+            current.copy(
+                rawLyrics = updatedRawLyrics,
+                spanishLyrics = updatedSpanish,
+                phrases = validated.phrases,
+                syncDiagnostics = validated.diagnostics
+            )
+        }
+        showMessage("Frases #${phraseIndex + 1} y #${phraseIndex + 2} unidas.")
+    }
+
     fun applyManualTapSyncedPhrases(capturedPhrases: List<LyricPhrase>) {
         val project = _activeProject.value ?: return
         if (project.phrases.isNotEmpty()) {
@@ -862,7 +1735,7 @@ class NexaAppViewModel(application: Application) : AndroidViewModel(application)
             attachSpanishTranslations(
                 phrases = validated.phrases,
                 spanishLyrics = project.spanishLyrics,
-                preserveExistingAiTranslation = true
+                preserveExistingAiTranslation = false
             )
         } else {
             validated.phrases.map { it.copy(translationText = null, translationWords = emptyList()) }
@@ -882,9 +1755,17 @@ class NexaAppViewModel(application: Application) : AndroidViewModel(application)
         showMessage("Sincronización manual guardada (${finalPhrases.size} frases).")
     }
 
-    fun startExport() {
+    fun startExport(showWatermark: Boolean = false) {
         val project = _activeProject.value ?: return
-        videoExportManager.startExport(project) { exportedPath ->
+        val protectedPaths = buildSet {
+            projects.value.mapNotNullTo(this) { it.lastExportPath?.takeIf { p -> p.isNotBlank() } }
+            project.lastExportPath?.takeIf { it.isNotBlank() }?.let { add(it) }
+        }
+        videoExportManager.startExport(
+            project = project,
+            showWatermark = showWatermark,
+            protectedExportPaths = protectedPaths
+        ) { exportedPath ->
             mutateActiveProject { it.copy(lastExportPath = exportedPath) }
         }
     }
@@ -900,18 +1781,24 @@ class NexaAppViewModel(application: Application) : AndroidViewModel(application)
     fun saveExportToGallery() {
         val state = exportState.value
         if (state !is ExportUiState.Completed) return
+        if (_isSavingToGallery.value || state.savedToGalleryUri != null) return
         val projectName = _activeProject.value?.name ?: "NEXA17_Video"
         viewModelScope.launch {
-            val result = GallerySaver.saveMp4ToGallery(
-                context = appContext,
-                sourceFile = File(state.outputFilePath),
-                displayName = "${projectName}_${state.height}p"
-            )
-            result.onSuccess { uriStr ->
-                videoExportManager.markSavedToGallery(uriStr)
-                showMessage("Video guardado en Galería (Movies/NEXA17).")
-            }.onFailure { err ->
-                showMessage("No se pudo guardar en Galería: ${err.localizedMessage ?: "error desconocido"}")
+            _isSavingToGallery.value = true
+            try {
+                val result = GallerySaver.saveMp4ToGallery(
+                    context = appContext,
+                    sourceFile = File(state.outputFilePath),
+                    displayName = "${projectName}_${state.height}p"
+                )
+                result.onSuccess { uriStr ->
+                    videoExportManager.markSavedToGallery(uriStr)
+                    showMessage("Video guardado en Galería (Movies/NEXA17).")
+                }.onFailure { err ->
+                    showMessage("No se pudo guardar en Galería: ${err.localizedMessage ?: "error desconocido"}")
+                }
+            } finally {
+                _isSavingToGallery.value = false
             }
         }
     }
@@ -1030,10 +1917,65 @@ class NexaAppViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun checkForAppUpdates() {
+        if (_appUpdateState.value is AppUpdateState.Checking) return
+        viewModelScope.launch {
+            if (!networkMonitor.isCurrentlyOnline()) {
+                _appUpdateState.value = AppUpdateState.Error(
+                    "Sin conexión a Internet. Conéctate para buscar actualizaciones."
+                )
+                return@launch
+            }
+            _appUpdateState.value = AppUpdateState.Checking
+            _appUpdateState.value = AppUpdateChecker.checkForUpdatesAutomatic(
+                appContext = appContext,
+                currentVersionName = BuildConfig.VERSION_NAME,
+                currentVersionCode = BuildConfig.VERSION_CODE,
+                fallbackRepoInput = settings.value.githubRepoSlug
+            )
+        }
+    }
+
+    fun publishAppUpdateConfig(
+        versionName: String,
+        versionCode: Int,
+        releaseNotes: String,
+        releaseUrl: String,
+        githubRepoSlug: String
+    ) {
+        viewModelScope.launch {
+            if (!networkMonitor.isCurrentlyOnline()) {
+                showMessage("Necesitas conexión a Internet para publicar una actualización.")
+                return@launch
+            }
+            val cleanSlug = AppUpdateChecker.normalizeRepoSlug(githubRepoSlug).orEmpty()
+            if (cleanSlug.isNotBlank()) {
+                settingsDataStore.updateSettings { it.copy(githubRepoSlug = cleanSlug) }
+            }
+            val result = AppUpdateChecker.publishAppUpdateConfig(
+                appContext = appContext,
+                latestVersionName = versionName,
+                latestVersionCode = versionCode,
+                releaseNotes = releaseNotes,
+                releaseUrl = releaseUrl,
+                githubRepoSlug = cleanSlug
+            )
+            result.onSuccess {
+                showMessage("Actualización v${versionName.trim()} publicada en la nube.")
+                checkForAppUpdates()
+            }.onFailure { err ->
+                showMessage("No se pudo publicar: ${err.localizedMessage ?: "verifica permisos de administrador."}")
+            }
+        }
+    }
+
     fun refreshCacheSize() {
         viewModelScope.launch(Dispatchers.IO) {
             val exportsDir = File(appContext.filesDir, "exports")
-            val size = calculateDirectorySize(appContext.cacheDir) + calculateDirectorySize(exportsDir)
+            val orphanMediaBytes = computeOrphanedImportedMediaBytes()
+            val size = calculateDirectorySize(appContext.cacheDir) +
+                calculateDirectorySize(exportsDir) +
+                orphanMediaBytes
             _cacheSizeBytes.value = size
         }
     }
@@ -1043,26 +1985,104 @@ class NexaAppViewModel(application: Application) : AndroidViewModel(application)
             appContext.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
             val exportsDir = File(appContext.filesDir, "exports")
             val activeExportPath = (exportState.value as? ExportUiState.Completed)?.outputFilePath
+            val protectedExportPaths = buildSet {
+                activeExportPath?.let { add(it) }
+                val allSaved = runCatching { projectRepository.projects.first() }.getOrDefault(emptyList())
+                allSaved.mapNotNullTo(this) { it.lastExportPath?.takeIf { p -> p.isNotBlank() } }
+                _activeProject.value?.lastExportPath?.takeIf { it.isNotBlank() }?.let { add(it) }
+            }
             val deletedExports = VideoExportManager.pruneOldExports(
                 exportsDir = exportsDir,
                 keepMaxFiles = 1,
-                excludeFile = activeExportPath?.let { File(it) }
+                excludeFile = activeExportPath?.let { File(it) },
+                excludeFiles = protectedExportPaths
             )
-            _cacheSizeBytes.value = calculateDirectorySize(appContext.cacheDir) + calculateDirectorySize(exportsDir)
+            // Remove legacy unused Whisper Tiny binary if present from earlier builds
+            val legacyWhisper = File(File(appContext.filesDir, "offline_models"), "ggml-tiny.bin")
+            if (legacyWhisper.exists()) {
+                legacyWhisper.delete()
+            }
+            val deletedOrphans = cleanupOrphanedImportedMediaInternal()
+            _cacheSizeBytes.value = calculateDirectorySize(appContext.cacheDir) +
+                calculateDirectorySize(exportsDir) +
+                computeOrphanedImportedMediaBytes()
             withContext(Dispatchers.Main) {
-                val extra = if (deletedExports > 0) " y $deletedExports MP4 antiguo(s) eliminados" else ""
-                showMessage("Caché temporal limpiada$extra.")
+                val extras = buildList {
+                    if (deletedExports > 0) add("$deletedExports MP4 antiguo(s)")
+                    if (deletedOrphans > 0) add("$deletedOrphans archivo(s) multimedia huérfanos")
+                }
+                val suffix = if (extras.isEmpty()) "" else " (${extras.joinToString(", ")} eliminados)"
+                showMessage("Caché temporal limpiada$suffix.")
             }
         }
     }
 
+    private suspend fun cleanupOrphanedImportedMedia() {
+        withContext(Dispatchers.IO) {
+            cleanupOrphanedImportedMediaInternal()
+            val exportsDir = File(appContext.filesDir, "exports")
+            _cacheSizeBytes.value = calculateDirectorySize(appContext.cacheDir) +
+                calculateDirectorySize(exportsDir) +
+                computeOrphanedImportedMediaBytes()
+        }
+    }
+
+    private suspend fun collectReferencedImportedMediaPaths(): Set<String> {
+        val allSaved = runCatching { projectRepository.projects.first() }.getOrDefault(emptyList())
+        val active = _activeProject.value
+        val candidates = if (active != null) allSaved + active else allSaved
+        val referenced = HashSet<String>()
+        for (p in candidates) {
+            listOfNotNull(p.videoUri, p.audioUri, p.backgroundImageUri).forEach { uriStr ->
+                runCatching {
+                    val parsed = Uri.parse(uriStr)
+                    if (parsed.scheme == "file" && !parsed.path.isNullOrBlank()) {
+                        referenced.add(File(parsed.path!!).canonicalPath)
+                    }
+                }
+            }
+        }
+        return referenced
+    }
+
+    private suspend fun cleanupOrphanedImportedMediaInternal(): Int {
+        val mediaDir = File(appContext.filesDir, "imported_media")
+        if (!mediaDir.exists()) return 0
+        val referenced = collectReferencedImportedMediaPaths()
+        var deleted = 0
+        mediaDir.listFiles()?.forEach { file ->
+            if (file.isFile) {
+                val canonical = runCatching { file.canonicalPath }.getOrNull() ?: return@forEach
+                if (canonical !in referenced) {
+                    if (file.delete()) deleted++
+                }
+            }
+        }
+        return deleted
+    }
+
+    private suspend fun computeOrphanedImportedMediaBytes(): Long {
+        val mediaDir = File(appContext.filesDir, "imported_media")
+        if (!mediaDir.exists()) return 0L
+        val referenced = collectReferencedImportedMediaPaths()
+        return mediaDir.listFiles()?.sumOf { file ->
+            if (!file.isFile) return@sumOf 0L
+            val canonical = runCatching { file.canonicalPath }.getOrNull() ?: return@sumOf 0L
+            if (canonical !in referenced) file.length() else 0L
+        } ?: 0L
+    }
+
     private fun mutateActiveProject(transform: (VideoProject) -> VideoProject) {
         val current = _activeProject.value ?: return
-        val updated = transform(current).copy(updatedAt = System.currentTimeMillis())
+        val updated = transform(current).copy(
+            ownerUid = current.ownerUid.ifBlank { ownerUid },
+            updatedAt = System.currentTimeMillis()
+        )
         _activeProject.value = updated
         if (settings.value.autoSaveEnabled) {
             viewModelScope.launch {
-                projectRepository.saveProject(updated)
+                val saved = projectRepository.saveProject(updated)
+                scheduleCloudBackup(saved)
             }
         }
     }
@@ -1110,11 +2130,14 @@ class NexaAppViewModel(application: Application) : AndroidViewModel(application)
     }
 }
 
-class NexaViewModelFactory(private val application: Application) : ViewModelProvider.Factory {
+class NexaViewModelFactory(
+    private val application: Application,
+    private val ownerUid: String = ""
+) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         if (modelClass.isAssignableFrom(NexaAppViewModel::class.java)) {
-            return NexaAppViewModel(application) as T
+            return NexaAppViewModel(application, ownerUid) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
     }

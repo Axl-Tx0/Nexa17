@@ -18,6 +18,12 @@ enum class ExportQuality(val label: String, val shortDimension: Int, val videoBi
     FULL_HD_1080P("1080p Full HD", 1080, 12_000_000)
 }
 
+@Serializable
+enum class VideoFitMode(val label: String, val description: String) {
+    CROP_FILL("Llenar pantalla", "Escala y recorta para llenar todo el cuadro"),
+    FIT_BLUR_BACKDROP("Completo + Blur", "Muestra el video completo sin recortar con fondo difuminado")
+}
+
 fun AspectRatioFormat.dimensionsFor(quality: ExportQuality): Pair<Int, Int> {
     val base = quality.shortDimension
     return when (this) {
@@ -25,6 +31,12 @@ fun AspectRatioFormat.dimensionsFor(quality: ExportQuality): Pair<Int, Int> {
         AspectRatioFormat.HORIZONTAL_16_9 -> (base * 16 / 9) to base
         AspectRatioFormat.SQUARE_1_1 -> base to base
     }
+}
+
+fun estimateExportSizeBytes(durationMs: Long, quality: ExportQuality): Long {
+    if (durationMs <= 0L) return 0L
+    val totalBitsPerSec = quality.videoBitrateBps.toLong() + 192_000L
+    return (durationMs * totalBitsPerSec) / 8_000L
 }
 
 @Serializable
@@ -110,7 +122,19 @@ enum class SubtitleFont(val label: String, @FontRes val fontRes: Int) {
     SYNE("Syne Avant", R.font.syne),
     SPACE_GROTESK("Space Grotesk", R.font.space_grotesk),
     PLUS_JAKARTA_SANS("Plus Jakarta", R.font.plus_jakarta_sans),
-    JETBRAINS_MONO("JetBrains Mono", R.font.jetbrains_mono)
+    JETBRAINS_MONO("JetBrains Mono", R.font.jetbrains_mono),
+    MONTSERRAT("Montserrat Pop", R.font.montserrat),
+    POPPINS("Poppins Clean", R.font.poppins),
+    FREDOKA("Fredoka Round", R.font.fredoka),
+    LILITA_ONE("Lilita Bold", R.font.lilita_one),
+    LUCKIEST_GUY("Luckiest Comic", R.font.luckiest_guy),
+    TITAN_ONE("Titan Impact", R.font.titan_one),
+    SHRIKHAND("Shrikhand Groovy", R.font.shrikhand),
+    SPECIAL_ELITE("Special Typewriter", R.font.special_elite),
+    CORMORANT_GARAMOND("Cormorant Gala", R.font.cormorant_garamond),
+    CONCERT_ONE("Concert Poster", R.font.concert_one),
+    SYNE_TACTILE("Syne Tactile", R.font.syne_tactile),
+    TOURNEY("Tourney Cyber", R.font.tourney)
 }
 
 @Serializable
@@ -574,8 +598,13 @@ data class VideoProject(
     val syncEngineUsed: SyncEngineType = SyncEngineType.NONE,
     val syncDiagnostics: List<SyncDiagnostic> = emptyList(),
     val subtitleStyle: SubtitleStyle = SubtitleStyle.forPreset(SubtitlePreset.KARAOKE),
+    val ownerUid: String = "",
     val aspectRatio: AspectRatioFormat = AspectRatioFormat.VERTICAL_9_16,
     val exportQuality: ExportQuality = ExportQuality.FULL_HD_1080P,
+    val videoFitMode: VideoFitMode = VideoFitMode.CROP_FILL,
+    val audioVolumePercent: Float = 1.0f,
+    val audioFadeInMs: Long = 0L,
+    val audioFadeOutMs: Long = 0L,
     val lastExportPath: String? = null
 ) {
     val effectiveAudioUri: String?
@@ -621,6 +650,26 @@ data class VideoProject(
 
     val isSynced: Boolean
         get() = phrases.isNotEmpty() && syncEngineUsed != SyncEngineType.NONE
+
+    val primaryLyricLines: List<String>
+        get() = rawLyrics.ifBlank { spanishLyrics }
+            .lines()
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+
+    val hasLyricsSyncMismatch: Boolean
+        get() {
+            if (phrases.isEmpty()) return false
+            val lines = primaryLyricLines
+            if (lines.isEmpty()) return false
+            if (phrases.size != lines.size) return true
+            return phrases.indices.any { idx ->
+                phrases[idx].text.trim() != lines[idx]
+            }
+        }
+
+    val canUpdateSyncedTextsKeepingTiming: Boolean
+        get() = hasLyricsSyncMismatch && phrases.size == primaryLyricLines.size
 }
 
 @Serializable
@@ -631,5 +680,6 @@ data class AppSettings(
     val autoSaveEnabled: Boolean = true,
     val customAlignmentServerUrl: String = "",
     val favoriteStyleIds: List<String> = emptyList(),
-    val recentStyleIds: List<String> = emptyList()
+    val recentStyleIds: List<String> = emptyList(),
+    val githubRepoSlug: String = ""
 )

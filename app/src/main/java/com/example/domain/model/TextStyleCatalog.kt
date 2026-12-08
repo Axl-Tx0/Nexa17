@@ -61,7 +61,7 @@ private data class CategoryRecipe(
 
 /**
  * Curated studio library of 1,050+ distinct subtitle text styles across 14 categories,
- * utilizing all 67 bundled Google Fonts, all 36 procedural Canvas animation engines,
+ * utilizing all 79 bundled Google Fonts, all 36 procedural Canvas animation engines,
  * 8 text fill modes, 8 backdrop styles, 3D extrusion, kinetic skew, and all 11 Flame Text Pro modes.
  */
 object NexaTextStyleCatalog {
@@ -131,7 +131,8 @@ object NexaTextStyleCatalog {
             fonts = listOf(
                 SubtitleFont.RIGHTEOUS, SubtitleFont.MONOTON, SubtitleFont.AUDIOWIDE, SubtitleFont.YELLOWTAIL,
                 SubtitleFont.SYNE, SubtitleFont.ORBITRON, SubtitleFont.PACIFICO, SubtitleFont.CHAKRA_PETCH,
-                SubtitleFont.SYNCOPATE, SubtitleFont.EXO_2, SubtitleFont.SATISFY, SubtitleFont.GOLDMAN
+                SubtitleFont.SYNCOPATE, SubtitleFont.EXO_2, SubtitleFont.SATISFY, SubtitleFont.GOLDMAN,
+                SubtitleFont.POPPINS
             ),
             animations = listOf(
                 SubtitleAnimation.NEON_PULSE, SubtitleAnimation.NEON_FLICKER, SubtitleAnimation.LASER_BEAM,
@@ -207,7 +208,8 @@ object NexaTextStyleCatalog {
             fonts = listOf(
                 SubtitleFont.ANTON, SubtitleFont.RUSSO_ONE, SubtitleFont.BEBAS_NEUE, SubtitleFont.TEKO,
                 SubtitleFont.OSWALD, SubtitleFont.BUNGEE, SubtitleFont.BUNGEE_INLINE, SubtitleFont.ARCHIVO_BLACK,
-                SubtitleFont.SAIRA_CONDENSED, SubtitleFont.KANIT, SubtitleFont.GOLDMAN, SubtitleFont.SQUADA_ONE
+                SubtitleFont.SAIRA_CONDENSED, SubtitleFont.KANIT, SubtitleFont.GOLDMAN, SubtitleFont.SQUADA_ONE,
+                SubtitleFont.TOURNEY
             ),
             animations = listOf(
                 SubtitleAnimation.ELECTRIC_LIGHTNING, SubtitleAnimation.ICE_FROST, SubtitleAnimation.DIAMOND_GLINT,
@@ -245,7 +247,8 @@ object NexaTextStyleCatalog {
             fonts = listOf(
                 SubtitleFont.OSWALD, SubtitleFont.BUNGEE_SHADE, SubtitleFont.ARCHIVO_BLACK, SubtitleFont.ULTRA,
                 SubtitleFont.RUSSO_ONE, SubtitleFont.ANTON, SubtitleFont.BEBAS_NEUE, SubtitleFont.FJALLA_ONE,
-                SubtitleFont.BIG_SHOULDERS_DISPLAY, SubtitleFont.SYNE, SubtitleFont.BUNGEE_INLINE, SubtitleFont.RIGHTEOUS
+                SubtitleFont.BIG_SHOULDERS_DISPLAY, SubtitleFont.SYNE, SubtitleFont.BUNGEE_INLINE, SubtitleFont.RIGHTEOUS,
+                SubtitleFont.CONCERT_ONE
             ),
             animations = listOf(
                 SubtitleAnimation.CHROME_SHINE, SubtitleAnimation.GOLD_LUXURY, SubtitleAnimation.CHROME_WAVE,
@@ -283,7 +286,8 @@ object NexaTextStyleCatalog {
             fonts = listOf(
                 SubtitleFont.SEDGWICK_AVE_DISPLAY, SubtitleFont.PERMANENT_MARKER, SubtitleFont.RUBIK_WET_PAINT,
                 SubtitleFont.BANGERS, SubtitleFont.ROCK_SALT, SubtitleFont.RUBIK_MONO_ONE, SubtitleFont.ANTON,
-                SubtitleFont.BUNGEE, SubtitleFont.BLACK_OPS_ONE, SubtitleFont.BEBAS_NEUE, SubtitleFont.ARCHIVO_BLACK, SubtitleFont.KANIT
+                SubtitleFont.BUNGEE, SubtitleFont.BLACK_OPS_ONE, SubtitleFont.BEBAS_NEUE, SubtitleFont.ARCHIVO_BLACK,
+                SubtitleFont.KANIT, SubtitleFont.LILITA_ONE, SubtitleFont.LUCKIEST_GUY
             ),
             animations = listOf(
                 SubtitleAnimation.GRAFFITI_SPRAY, SubtitleAnimation.SHAKE_BASS, SubtitleAnimation.COMIC_HALFTONE,
@@ -321,7 +325,8 @@ object NexaTextStyleCatalog {
             fonts = listOf(
                 SubtitleFont.PACIFICO, SubtitleFont.DANCING_SCRIPT, SubtitleFont.GREAT_VIBES, SubtitleFont.SATISFY,
                 SubtitleFont.CAVEAT, SubtitleFont.LOBSTER, SubtitleFont.KAUSHAN_SCRIPT, SubtitleFont.YELLOWTAIL,
-                SubtitleFont.SACRAMENTO, SubtitleFont.PLAYFAIR_DISPLAY, SubtitleFont.SYNE, SubtitleFont.PLUS_JAKARTA_SANS
+                SubtitleFont.SACRAMENTO, SubtitleFont.PLAYFAIR_DISPLAY, SubtitleFont.SYNE, SubtitleFont.PLUS_JAKARTA_SANS,
+                SubtitleFont.FREDOKA, SubtitleFont.SHRIKHAND
             ),
             animations = listOf(
                 SubtitleAnimation.WAVE_FLOAT, SubtitleAnimation.RAINBOW_FLOW, SubtitleAnimation.SMOKE_MIST,
@@ -359,7 +364,8 @@ object NexaTextStyleCatalog {
             fonts = listOf(
                 SubtitleFont.CINZEL, SubtitleFont.CINZEL_DECORATIVE, SubtitleFont.BODONI_MODA, SubtitleFont.PLAYFAIR_DISPLAY,
                 SubtitleFont.ABRIL_FATFACE, SubtitleFont.BARLOW_CONDENSED, SubtitleFont.STAATLICHES, SubtitleFont.FJALLA_ONE,
-                SubtitleFont.PLUS_JAKARTA_SANS, SubtitleFont.SPACE_GROTESK, SubtitleFont.SYNCOPATE, SubtitleFont.OSWALD
+                SubtitleFont.PLUS_JAKARTA_SANS, SubtitleFont.SPACE_GROTESK, SubtitleFont.SYNCOPATE, SubtitleFont.OSWALD,
+                SubtitleFont.CORMORANT_GARAMOND
             ),
             animations = listOf(
                 SubtitleAnimation.SPOTLIGHT_SWEEP, SubtitleAnimation.FADE, SubtitleAnimation.SLIDE_UP,
@@ -437,7 +443,8 @@ object NexaTextStyleCatalog {
             fonts = listOf(
                 SubtitleFont.BEBAS_NEUE, SubtitleFont.ANTON, SubtitleFont.ARCHIVO_BLACK, SubtitleFont.KANIT,
                 SubtitleFont.SPACE_GROTESK, SubtitleFont.BANGERS, SubtitleFont.TEKO, SubtitleFont.STAATLICHES,
-                SubtitleFont.FJALLA_ONE, SubtitleFont.OSWALD, SubtitleFont.SAIRA_CONDENSED, SubtitleFont.EXO_2
+                SubtitleFont.FJALLA_ONE, SubtitleFont.OSWALD, SubtitleFont.SAIRA_CONDENSED, SubtitleFont.EXO_2,
+                SubtitleFont.MONTSERRAT
             ),
             animations = listOf(
                 SubtitleAnimation.POP, SubtitleAnimation.GLOW, SubtitleAnimation.SHAKE_BASS,
@@ -475,7 +482,8 @@ object NexaTextStyleCatalog {
             fonts = listOf(
                 SubtitleFont.MICHROMA, SubtitleFont.SYNCOPATE, SubtitleFont.ORBITRON, SubtitleFont.SYNE,
                 SubtitleFont.EXO_2, SubtitleFont.AUDIOWIDE, SubtitleFont.CINZEL, SubtitleFont.MAJOR_MONO_DISPLAY,
-                SubtitleFont.RAJDHANI, SubtitleFont.SPACE_GROTESK, SubtitleFont.RIGHTEOUS, SubtitleFont.GOLDMAN
+                SubtitleFont.RAJDHANI, SubtitleFont.SPACE_GROTESK, SubtitleFont.RIGHTEOUS, SubtitleFont.GOLDMAN,
+                SubtitleFont.SYNE_TACTILE
             ),
             animations = listOf(
                 SubtitleAnimation.STARDUST_GALAXY, SubtitleAnimation.DIAMOND_GLINT, SubtitleAnimation.HOLOGRAM_SCAN,
@@ -513,7 +521,8 @@ object NexaTextStyleCatalog {
             fonts = listOf(
                 SubtitleFont.NOSIFER, SubtitleFont.CREEPSTER, SubtitleFont.BUTCHERMAN, SubtitleFont.EATER,
                 SubtitleFont.METAL_MANIA, SubtitleFont.PIRATA_ONE, SubtitleFont.UNIFRAKTUR_MAGUNTIA, SubtitleFont.RUBIK_BURNED,
-                SubtitleFont.RUBIK_WET_PAINT, SubtitleFont.ROCK_SALT, SubtitleFont.CINZEL_DECORATIVE, SubtitleFont.SEDGWICK_AVE_DISPLAY
+                SubtitleFont.RUBIK_WET_PAINT, SubtitleFont.ROCK_SALT, SubtitleFont.CINZEL_DECORATIVE,
+                SubtitleFont.SEDGWICK_AVE_DISPLAY, SubtitleFont.SPECIAL_ELITE
             ),
             animations = listOf(
                 SubtitleAnimation.BLOOD_DRIP, SubtitleAnimation.SMOKE_MIST, SubtitleAnimation.VHS_RETRO,
@@ -589,7 +598,8 @@ object NexaTextStyleCatalog {
             fonts = listOf(
                 SubtitleFont.FASTER_ONE, SubtitleFont.SQUADA_ONE, SubtitleFont.BIG_SHOULDERS_DISPLAY, SubtitleFont.SAIRA_CONDENSED,
                 SubtitleFont.KANIT, SubtitleFont.EXO_2, SubtitleFont.CHAKRA_PETCH, SubtitleFont.RUSSO_ONE,
-                SubtitleFont.ANTON, SubtitleFont.TEKO, SubtitleFont.BEBAS_NEUE, SubtitleFont.BARLOW_CONDENSED
+                SubtitleFont.ANTON, SubtitleFont.TEKO, SubtitleFont.BEBAS_NEUE, SubtitleFont.BARLOW_CONDENSED,
+                SubtitleFont.TITAN_ONE
             ),
             animations = listOf(
                 SubtitleAnimation.LASER_BEAM, SubtitleAnimation.SHAKE_BASS, SubtitleAnimation.CHROME_WAVE,

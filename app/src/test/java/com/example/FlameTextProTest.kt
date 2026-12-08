@@ -109,7 +109,7 @@ class FlameTextProTest {
     @Test
     fun allPresetsFontsAndSpecialEffectsBuildValidStyles() {
         assertEquals(11, SubtitlePreset.entries.size)
-        assertEquals(67, SubtitleFont.entries.size)
+        assertEquals(79, SubtitleFont.entries.size)
         assertEquals(36, SubtitleAnimation.entries.size)
 
         SubtitlePreset.entries.forEach { preset ->

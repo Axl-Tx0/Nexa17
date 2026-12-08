@@ -15,6 +15,7 @@ import com.example.domain.model.SubtitleFont
 import com.example.domain.model.SubtitlePreset
 import com.example.domain.model.SubtitleStyle
 import com.example.domain.model.WordTiming
+import com.example.engine.sync.SyncValidator
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -62,6 +63,18 @@ class LyricFrameRenderer(private val context: Context) {
         style = Paint.Style.FILL
     }
 
+    private val watermarkFillPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+        style = Paint.Style.FILL
+        textAlign = Paint.Align.LEFT
+    }
+
+    private val watermarkStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
+        textAlign = Paint.Align.LEFT
+    }
+
     private val pillRect = RectF()
 
     private fun resolveTypeface(font: SubtitleFont): Typeface {
@@ -84,7 +97,8 @@ class LyricFrameRenderer(private val context: Context) {
         style: SubtitleStyle,
         demoFallbackText: String? = null,
         demoFallbackSpanish: String? = null,
-        effectTimeMs: Long = timeMs
+        effectTimeMs: Long = timeMs,
+        showWatermark: Boolean = false
     ) {
         if (width <= 0f || height <= 0f) return
 
@@ -98,11 +112,15 @@ class LyricFrameRenderer(private val context: Context) {
                     WordTiming(text = w, startMs = ws, endMs = we)
                 }
                 val cleanEs = demoFallbackSpanish?.trim()?.takeIf { it.isNotBlank() }
-                val esTokens = cleanEs?.split(WHITESPACE_REGEX)?.filter { it.isNotBlank() }.orEmpty()
-                val esDemoWords = esTokens.mapIndexed { idx, w ->
-                    val ws = (primarySpan * idx) / esTokens.size.coerceAtLeast(1)
-                    val we = (primarySpan * (idx + 1)) / esTokens.size.coerceAtLeast(1)
-                    WordTiming(text = w, startMs = ws, endMs = we)
+                val esDemoWords = if (cleanEs != null) {
+                    SyncValidator.alignTranslationWordsToPrimary(
+                        translationText = cleanEs,
+                        primaryWords = primaryDemoWords,
+                        phraseStartMs = 0L,
+                        phraseEndMs = 3600L
+                    )
+                } else {
+                    emptyList()
                 }
                 LyricPhrase(
                     text = demoFallbackText,
@@ -113,9 +131,61 @@ class LyricFrameRenderer(private val context: Context) {
                     translationWords = esDemoWords
                 )
             } else {
-                return
+                null
             }
 
+        if (activePhrase != null) {
+            drawActivePhrase(
+                canvas = canvas,
+                width = width,
+                height = height,
+                timeMs = timeMs,
+                activePhrase = activePhrase,
+                style = style,
+                effectTimeMs = effectTimeMs
+            )
+        }
+
+        if (showWatermark) {
+            drawNexaWatermark(canvas = canvas, width = width, height = height)
+        }
+    }
+
+    private fun drawNexaWatermark(canvas: Canvas, width: Float, height: Float) {
+        val referenceScale = (minOf(width, height) / 720f).coerceAtLeast(0.35f)
+        val wmTypeface = resolveTypeface(SubtitleFont.PLUS_JAKARTA_SANS)
+        val wmTextSize = (18f * referenceScale).coerceAtLeast(9.5f)
+        val label = "Nexa17"
+
+        watermarkStrokePaint.typeface = wmTypeface
+        watermarkStrokePaint.textSize = wmTextSize
+        watermarkStrokePaint.letterSpacing = 0.04f
+        watermarkStrokePaint.strokeWidth = (2.2f * referenceScale).coerceAtLeast(1.2f)
+        watermarkStrokePaint.color = 0x8A030712.toInt()
+
+        watermarkFillPaint.typeface = wmTypeface
+        watermarkFillPaint.textSize = wmTextSize
+        watermarkFillPaint.letterSpacing = 0.04f
+        watermarkFillPaint.color = 0xB8F8FAFC.toInt()
+
+        val metrics = watermarkFillPaint.fontMetrics
+        val padX = maxOf(20f * referenceScale, width * 0.036f)
+        val padBottom = maxOf(18f * referenceScale, height * 0.030f)
+        val baselineY = height - padBottom - metrics.descent
+
+        canvas.drawText(label, padX, baselineY, watermarkStrokePaint)
+        canvas.drawText(label, padX, baselineY, watermarkFillPaint)
+    }
+
+    private fun drawActivePhrase(
+        canvas: Canvas,
+        width: Float,
+        height: Float,
+        timeMs: Long,
+        activePhrase: LyricPhrase,
+        style: SubtitleStyle,
+        effectTimeMs: Long
+    ) {
         val isFlamePro = style.isFlameProActive
         val referenceScale = (minOf(width, height) / 720f).coerceAtLeast(0.35f)
         val typeface = resolveTypeface(style.font)
@@ -235,26 +305,34 @@ class LyricFrameRenderer(private val context: Context) {
         val primaryBlockHeight = lineHeight * lines.size
         val widestPrimaryLine = lines.maxOf { measureLineWidth(it, spaceWidth) }
 
-        // Pre-measure optional Spanish translation block so BOTH English and Spanish fit together with zero overlap
+        // Pre-measure optional Spanish translation block using the EXACT same font, tracking, skew, and effect geometry
         val spanishText = activePhrase.translationText?.trim()
         val hasSpanish = style.showSpanishSubtitle && !spanishText.isNullOrBlank()
-        val subTextSize = (textSizePx * 0.64f).coerceAtLeast(16f * referenceScale)
+        val subTextSize = (textSizePx * 0.72f).coerceAtLeast(18f * referenceScale)
+        val subReferenceScale = referenceScale * 0.76f
         var subLines: List<List<WordTiming>> = emptyList()
         var subSpace = 0f
         var subMetrics: Paint.FontMetrics? = null
+        var subCapHeightPx = subTextSize * 0.72f
         var subLineHeight = 0f
         var subBlockHeight = 0f
         var widestSubLine = 0f
-        val subGap = if (hasSpanish) 14f * referenceScale else 0f
 
         if (hasSpanish) {
             fillPaint.textSize = subTextSize
-            fillPaint.textScaleX = if (isFlamePro) 0.90f else 1f
-            fillPaint.letterSpacing = 0.02f
+            fillPaint.textScaleX = textScaleX
+            fillPaint.textSkewX = style.skewX
+            fillPaint.letterSpacing = letterSpacing
             val rawSubWords = if (activePhrase.translationWords.isNotEmpty()) {
                 activePhrase.translationWords
             } else {
-                buildSyllableDemoWords(spanishText!!, activePhrase.startMs, activePhrase.endMs)
+                SyncValidator.alignTranslationWordsToPrimary(
+                    translationText = spanishText!!,
+                    primaryWords = rawWords,
+                    phraseStartMs = activePhrase.startMs,
+                    phraseEndMs = activePhrase.endMs,
+                    confidence = activePhrase.confidence
+                )
             }
             val displaySubWords = rawSubWords.map { w ->
                 if (forceUpper) w.copy(text = w.text.uppercase()) else w
@@ -263,14 +341,28 @@ class LyricFrameRenderer(private val context: Context) {
                 subSpace = fillPaint.measureText(" ")
                 subLines = wrapWords(displaySubWords, maxLineWidth, subSpace)
                 subMetrics = fillPaint.fontMetrics
-                subLineHeight = (subMetrics.descent - subMetrics.ascent) * 1.18f
+                subCapHeightPx = (-subMetrics.ascent * 0.78f).coerceAtLeast(subTextSize * 0.68f)
+                val subLineHeightMultiplier = if (isFlamePro && subLines.size > 1) 1.48f else 1.24f
+                subLineHeight = (subMetrics.descent - subMetrics.ascent) * subLineHeightMultiplier
                 subBlockHeight = subLineHeight * subLines.size
                 widestSubLine = subLines.maxOfOrNull { measureLineWidth(it, subSpace) } ?: 0f
             }
             // Restore primary paint metrics before drawing primary lines
             fillPaint.textSize = textSizePx
             fillPaint.textScaleX = textScaleX
+            fillPaint.textSkewX = style.skewX
             fillPaint.letterSpacing = letterSpacing
+        }
+
+        val subGap = when {
+            subLines.isEmpty() -> 0f
+            isFlamePro -> maxOf(
+                18f * referenceScale,
+                subCapHeightPx * (0.64f + 0.34f * style.flameIntensity.coerceIn(0.25f, 1.85f))
+            )
+            style.animation == SubtitleAnimation.MIRROR_REFLECT ||
+                style.animation == SubtitleAnimation.BLOOD_DRIP -> 22f * referenceScale
+            else -> 14f * referenceScale
         }
 
         val combinedBlockHeight = primaryBlockHeight + (if (subLines.isNotEmpty()) subGap + subBlockHeight else 0f)
@@ -376,23 +468,84 @@ class LyricFrameRenderer(private val context: Context) {
             )
         }
 
-        // Draw synchronized Spanish translation cleanly underneath primary lyrics (zero overlap guaranteed)
+        // Draw synchronized Spanish translation underneath primary lyrics using the EXACT SAME font, colors, and animated effect
         if (subLines.isNotEmpty() && subMetrics != null) {
-            drawSpanishLines(
-                canvas = canvas,
-                width = width,
-                subLines = subLines,
-                subSpace = subSpace,
-                subMetrics = subMetrics,
-                subTextSize = subTextSize,
-                subLineHeight = subLineHeight,
-                subStartY = blockTopY + primaryBlockHeight + subGap,
-                referenceScale = referenceScale,
-                style = style,
-                isFlamePro = isFlamePro,
-                timeMs = timeMs,
-                baseAlphaFactor = baseAlphaFactor
-            )
+            val subStartY = blockTopY + primaryBlockHeight + subGap
+            if (isFlamePro) {
+                drawFlameTextProPrimaryLines(
+                    canvas = canvas,
+                    width = width,
+                    lines = subLines,
+                    spaceWidth = subSpace,
+                    blockTopY = subStartY,
+                    lineHeight = subLineHeight,
+                    fontMetrics = subMetrics,
+                    capHeightPx = subCapHeightPx,
+                    typeface = typeface,
+                    textSizePx = subTextSize,
+                    textScaleX = textScaleX,
+                    letterSpacing = letterSpacing,
+                    referenceScale = subReferenceScale,
+                    style = style,
+                    timeMs = timeMs,
+                    effectTimeMs = effectTimeMs,
+                    phraseElapsed = phraseElapsed,
+                    phraseRemaining = phraseRemaining,
+                    baseAlphaFactor = baseAlphaFactor
+                )
+            } else if (specialEffectsRenderer.handlesAnimation(style.animation)) {
+                specialEffectsRenderer.drawSpecialEffectLines(
+                    canvas = canvas,
+                    width = width,
+                    lines = subLines,
+                    spaceWidth = subSpace,
+                    blockTopY = subStartY,
+                    lineHeight = subLineHeight,
+                    fontMetrics = subMetrics,
+                    capHeightPx = subCapHeightPx,
+                    typeface = typeface,
+                    textSizePx = subTextSize,
+                    letterSpacing = letterSpacing,
+                    referenceScale = subReferenceScale,
+                    style = style,
+                    timeMs = timeMs,
+                    effectTimeMs = effectTimeMs,
+                    phraseElapsed = phraseElapsed,
+                    baseAlphaFactor = baseAlphaFactor
+                )
+            } else {
+                fillPaint.shader = null
+                fillPaint.style = Paint.Style.FILL
+                fillPaint.strokeWidth = 0f
+                fillPaint.clearShadowLayer()
+                fillPaint.typeface = typeface
+                fillPaint.textSize = subTextSize
+                fillPaint.textScaleX = textScaleX
+                fillPaint.textSkewX = style.skewX
+                fillPaint.letterSpacing = letterSpacing
+
+                strokePaint.clearShadowLayer()
+                strokePaint.typeface = typeface
+                strokePaint.textSize = subTextSize
+                strokePaint.textScaleX = textScaleX
+                strokePaint.textSkewX = style.skewX
+                strokePaint.letterSpacing = letterSpacing
+                strokePaint.strokeWidth = style.outlineWidthDp * 2.2f * subReferenceScale
+
+                drawStandardPrimaryLines(
+                    canvas = canvas,
+                    width = width,
+                    lines = subLines,
+                    spaceWidth = subSpace,
+                    blockTopY = subStartY,
+                    lineHeight = subLineHeight,
+                    fontMetrics = subMetrics,
+                    referenceScale = subReferenceScale,
+                    style = style,
+                    timeMs = timeMs,
+                    baseAlphaFactor = baseAlphaFactor
+                )
+            }
         }
 
         // Always restore default paint state cleanly
@@ -801,130 +954,6 @@ class LyricFrameRenderer(private val context: Context) {
                 canvas.restore()
                 cursorX += wordWidth + spaceWidth
             }
-        }
-    }
-
-    private fun drawSpanishLines(
-        canvas: Canvas,
-        width: Float,
-        subLines: List<List<WordTiming>>,
-        subSpace: Float,
-        subMetrics: Paint.FontMetrics,
-        subTextSize: Float,
-        subLineHeight: Float,
-        subStartY: Float,
-        referenceScale: Float,
-        style: SubtitleStyle,
-        isFlamePro: Boolean,
-        timeMs: Long,
-        baseAlphaFactor: Float
-    ) {
-        fillPaint.shader = null
-        fillPaint.textSize = subTextSize
-        fillPaint.textScaleX = if (isFlamePro) 0.90f else 1f
-        fillPaint.letterSpacing = 0.02f
-        strokePaint.textSize = subTextSize
-        strokePaint.textScaleX = if (isFlamePro) 0.90f else 1f
-        strokePaint.letterSpacing = 0.02f
-        strokePaint.strokeWidth = (style.outlineWidthDp * 1.4f * referenceScale).coerceAtLeast(1.8f * referenceScale)
-
-        val subBaseInt = applyAlpha(style.spanishColorArgb.toInt(), baseAlphaFactor * 0.78f)
-        val subHighlightInt = applyAlpha(style.highlightColorArgb.toInt(), baseAlphaFactor)
-        val subOutlineInt = applyAlpha(0xF0050B18.toInt(), baseAlphaFactor)
-
-        subLines.forEachIndexed { sIdx, sLineWords ->
-            val lineW = measureLineWidth(sLineWords, subSpace)
-            var subCursorX = (width - lineW) / 2f
-            val baselineY = subStartY + sIdx * subLineHeight - subMetrics.ascent
-
-            sLineWords.forEach { word ->
-                val wordW = fillPaint.measureText(word.text)
-                val isCurrent = timeMs in word.startMs..word.endMs
-                val isPassed = timeMs > word.endMs
-                val wordProgress = if (word.endMs > word.startMs) {
-                    ((timeMs - word.startMs).toFloat() / (word.endMs - word.startMs).toFloat()).coerceIn(0f, 1f)
-                } else {
-                    if (isCurrent || isPassed) 1f else 0f
-                }
-
-                val wordScale = when {
-                    isCurrent && (style.animation == SubtitleAnimation.POP || style.preset == SubtitlePreset.TIKTOK) ->
-                        1f + 0.10f * sin(wordProgress * PI).toFloat()
-                    isCurrent && style.preset == SubtitlePreset.KARAOKE -> 1.03f
-                    else -> 1f
-                }
-
-                canvas.save()
-                if (wordScale != 1f) {
-                    val pivotX = subCursorX + wordW / 2f
-                    val pivotY = baselineY + (subMetrics.ascent + subMetrics.descent) / 2f
-                    canvas.scale(wordScale, wordScale, pivotX, pivotY)
-                }
-
-                if (style.shadowEnabled || (isCurrent && style.animation == SubtitleAnimation.GLOW) || isFlamePro) {
-                    val shadowColor = when {
-                        isFlamePro -> applyAlpha(0xCC1E88FF.toInt(), baseAlphaFactor * 0.8f)
-                        isCurrent && style.animation == SubtitleAnimation.GLOW ->
-                            applyAlpha(style.highlightColorArgb.toInt(), baseAlphaFactor * 0.85f)
-                        else -> applyAlpha(0xCC000000.toInt(), baseAlphaFactor)
-                    }
-                    fillPaint.setShadowLayer(
-                        (6f * referenceScale * if (isCurrent) 1.35f else 1f).coerceAtLeast(1f),
-                        0f,
-                        2f * referenceScale,
-                        shadowColor
-                    )
-                } else {
-                    fillPaint.clearShadowLayer()
-                }
-
-                strokePaint.color = subOutlineInt
-                canvas.drawText(word.text, subCursorX, baselineY, strokePaint)
-
-                if (style.preset == SubtitlePreset.KARAOKE && isCurrent && wordProgress in 0.02f..0.98f) {
-                    fillPaint.color = subBaseInt
-                    canvas.drawText(word.text, subCursorX, baselineY, fillPaint)
-
-                    canvas.save()
-                    canvas.clipRect(
-                        subCursorX - 4f,
-                        baselineY + subMetrics.ascent - 12f,
-                        subCursorX + wordW * wordProgress,
-                        baselineY + subMetrics.descent + 12f
-                    )
-                    fillPaint.color = subHighlightInt
-                    canvas.drawText(word.text, subCursorX, baselineY, fillPaint)
-                    canvas.restore()
-                } else {
-                    fillPaint.color = when {
-                        style.preset == SubtitlePreset.KARAOKE -> if (isCurrent || isPassed) subHighlightInt else subBaseInt
-                        isFlamePro -> applyAlpha(style.spanishColorArgb.toInt(), baseAlphaFactor)
-                        isCurrent -> subHighlightInt
-                        else -> applyAlpha(style.spanishColorArgb.toInt(), baseAlphaFactor)
-                    }
-                    canvas.drawText(word.text, subCursorX, baselineY, fillPaint)
-                }
-
-                canvas.restore()
-                subCursorX += wordW + subSpace
-            }
-        }
-    }
-
-    private fun buildSyllableDemoWords(text: String, startMs: Long, endMs: Long): List<WordTiming> {
-        val tokens = text.split(WHITESPACE_REGEX).filter { it.isNotBlank() }
-        if (tokens.isEmpty()) return emptyList()
-        val weights = tokens.map { word ->
-            word.lowercase().count { it in "aeiouáéíóúü" }.coerceAtLeast(1).toFloat()
-        }
-        val total = weights.sum().coerceAtLeast(1f)
-        val span = (endMs - startMs).coerceAtLeast(tokens.size * 50L)
-        var acc = 0f
-        return tokens.mapIndexed { idx, token ->
-            val ws = startMs + ((acc / total) * span).toLong()
-            acc += weights[idx]
-            val we = if (idx == tokens.lastIndex) endMs else (startMs + ((acc / total) * span).toLong()).coerceAtLeast(ws + 45L)
-            WordTiming(text = token, startMs = ws, endMs = we)
         }
     }
 

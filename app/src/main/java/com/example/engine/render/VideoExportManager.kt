@@ -21,6 +21,7 @@ import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
+import com.example.domain.model.VideoFitMode
 import com.example.domain.model.VideoProject
 import com.example.domain.model.dimensionsFor
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -95,8 +96,12 @@ class VideoExportManager(private val context: Context) {
     private var progressRunnable: Runnable? = null
     private var exportStartTimeMs: Long = 0L
 
+    private var lastNotifiedPercent: Int = -1
+
     fun startExport(
         project: VideoProject,
+        showWatermark: Boolean = false,
+        protectedExportPaths: Set<String> = emptySet(),
         onCompletedFile: (String) -> Unit
     ) {
         val videoUriString = project.videoUri
@@ -118,12 +123,15 @@ class VideoExportManager(private val context: Context) {
             val outputFile = File(exportsDir, "${safeName}_${project.exportQuality.shortDimension}p_${System.currentTimeMillis()}.mp4")
             activeOutputFile = outputFile
             exportStartTimeMs = System.currentTimeMillis()
+            lastNotifiedPercent = -1
 
+            val initialStatus = "Inicializando codificador H.264 / AAC (${targetWidth}×${targetHeight})..."
             _exportState.value = ExportUiState.Exporting(
                 progressPercent = 0,
-                statusText = "Inicializando codificador H.264 / AAC (${targetWidth}×${targetHeight})...",
+                statusText = initialStatus,
                 elapsedMs = 0L
             )
+            ExportForegroundService.startOrUpdate(context, 0, initialStatus)
 
             try {
                 val encoderFactory = DefaultEncoderFactory.Builder(context)
@@ -141,7 +149,12 @@ class VideoExportManager(private val context: Context) {
                         activeBackdropFile?.delete()
                         activeBackdropFile = null
                         val sizeBytes = outputFile.length()
-                        pruneOldExports(exportsDir, keepMaxFiles = 5, excludeFile = outputFile)
+                        pruneOldExports(
+                            exportsDir = exportsDir,
+                            keepMaxFiles = 5,
+                            excludeFiles = protectedExportPaths + outputFile.absolutePath
+                        )
+                        ExportForegroundService.notifyCompleted(context, outputFile.name)
                         _exportState.value = ExportUiState.Completed(
                             outputFilePath = outputFile.absolutePath,
                             fileSizeBytes = sizeBytes,
@@ -163,6 +176,7 @@ class VideoExportManager(private val context: Context) {
                         outputFile.delete()
                         activeBackdropFile?.delete()
                         activeBackdropFile = null
+                        ExportForegroundService.stop(context)
                         Log.e(TAG, "MP4 export failed", exportException)
                         _exportState.value = ExportUiState.Error(
                             "Error al exportar MP4 (${exportException.errorCodeName}): ${exportException.localizedMessage ?: "verifica el formato del archivo de origen."}"
@@ -177,32 +191,79 @@ class VideoExportManager(private val context: Context) {
                     .addListener(listener)
                     .build()
 
+                val trimStart = project.resolvedTrimStartMs
+                val trimEnd = project.resolvedTrimEndMs
+                val shouldClip = project.isTrimmed && trimEnd > trimStart
+
+                val cutoutBlurBitmap = if (hasVideo && project.videoFitMode == VideoFitMode.FIT_BLUR_BACKDROP) {
+                    val sampleTime = if (shouldClip) trimStart + 500L else (project.videoDurationMs / 6L).coerceAtLeast(300L)
+                    VideoBackdropBlurHelper.createCutoutBlurredOverlayBitmap(
+                        context = context,
+                        videoUri = Uri.parse(videoUriString!!),
+                        sampleTimeMs = sampleTime,
+                        targetWidth = targetWidth,
+                        targetHeight = targetHeight,
+                        sourceVideoWidth = project.videoWidth,
+                        sourceVideoHeight = project.videoHeight
+                    )
+                } else {
+                    null
+                }
+
+                val presentationMode = if (cutoutBlurBitmap != null) {
+                    Presentation.LAYOUT_SCALE_TO_FIT
+                } else {
+                    Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
+                }
+
                 val presentation = Presentation.createForWidthAndHeight(
                     targetWidth,
                     targetHeight,
-                    Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
+                    presentationMode
                 )
 
                 val videoEffects = buildList {
                     add(presentation)
-                    if (project.phrases.isNotEmpty()) {
-                        val overlay = LyricBitmapOverlay(
-                            context = context,
-                            phrases = project.phrases,
-                            style = project.subtitleStyle,
-                            frameWidth = targetWidth,
-                            frameHeight = targetHeight
-                        )
-                        add(OverlayEffect(listOf(overlay)))
+                    val overlays = buildList {
+                        if (cutoutBlurBitmap != null) {
+                            add(StaticBackdropOverlay(cutoutBlurBitmap))
+                        }
+                        if (project.phrases.isNotEmpty() || showWatermark) {
+                            add(
+                                LyricBitmapOverlay(
+                                    context = context,
+                                    phrases = project.phrases,
+                                    style = project.subtitleStyle,
+                                    frameWidth = targetWidth,
+                                    frameHeight = targetHeight,
+                                    showWatermark = showWatermark
+                                )
+                            )
+                        }
+                    }
+                    if (overlays.isNotEmpty()) {
+                        add(OverlayEffect(overlays))
                     }
                 }
 
-                val effects = Effects(emptyList(), videoEffects)
-                activeTransformer = transformer
+                val hasCustomAudioMix = kotlin.math.abs(project.audioVolumePercent - 1.0f) > 0.01f ||
+                    project.audioFadeInMs > 0L ||
+                    project.audioFadeOutMs > 0L
 
-                val trimStart = project.resolvedTrimStartMs
-                val trimEnd = project.resolvedTrimEndMs
-                val shouldClip = project.isTrimmed && trimEnd > trimStart
+                fun buildAudioProcessorsFor(durationMs: Long): List<androidx.media3.common.audio.AudioProcessor> {
+                    if (!hasCustomAudioMix) return emptyList()
+                    return listOf(
+                        AudioFadeAndGainProcessor(
+                            gain = project.audioVolumePercent,
+                            fadeInMs = project.audioFadeInMs,
+                            fadeOutMs = project.audioFadeOutMs,
+                            totalDurationMs = durationMs
+                        )
+                    )
+                }
+
+                val videoOnlyEffects = Effects(emptyList(), videoEffects)
+                activeTransformer = transformer
 
                 fun buildClippedMediaItem(uri: Uri): MediaItem {
                     val builder = MediaItem.Builder().setUri(uri)
@@ -236,13 +297,15 @@ class VideoExportManager(private val context: Context) {
                         .build()
                     val editedBackdrop = EditedMediaItem.Builder(imageMediaItem)
                         .setFrameRate(30)
-                        .setEffects(effects)
+                        .setEffects(videoOnlyEffects)
                         .build()
                     val videoSequence = EditedMediaItemSequence.Builder(listOf(editedBackdrop)).build()
 
                     val audioMediaItem = buildClippedMediaItem(Uri.parse(audioUriString!!))
+                    val audioOnlyEffects = Effects(buildAudioProcessorsFor(backdropDurationMs), emptyList())
                     val editedAudio = EditedMediaItem.Builder(audioMediaItem)
                         .setRemoveVideo(true)
+                        .setEffects(audioOnlyEffects)
                         .build()
                     val audioSequence = EditedMediaItemSequence.Builder(listOf(editedAudio)).build()
 
@@ -279,7 +342,7 @@ class VideoExportManager(private val context: Context) {
                             }
                             EditedMediaItem.Builder(itemBuilder.build())
                                 .setRemoveAudio(true)
-                                .setEffects(effects)
+                                .setEffects(videoOnlyEffects)
                                 .build()
                         }
                     } else {
@@ -287,7 +350,7 @@ class VideoExportManager(private val context: Context) {
                         listOf(
                             EditedMediaItem.Builder(videoMediaItem)
                                 .setRemoveAudio(true)
-                                .setEffects(effects)
+                                .setEffects(videoOnlyEffects)
                                 .build()
                         )
                     }
@@ -295,8 +358,10 @@ class VideoExportManager(private val context: Context) {
                     val videoSequence = EditedMediaItemSequence.Builder(editedVideoItems).build()
 
                     val audioMediaItem = buildClippedMediaItem(Uri.parse(audioUriString))
+                    val audioOnlyEffects = Effects(buildAudioProcessorsFor(targetAudioDurationMs), emptyList())
                     val editedAudio = EditedMediaItem.Builder(audioMediaItem)
                         .setRemoveVideo(true)
+                        .setEffects(audioOnlyEffects)
                         .build()
                     val audioSequence = EditedMediaItemSequence.Builder(listOf(editedAudio)).build()
 
@@ -304,8 +369,12 @@ class VideoExportManager(private val context: Context) {
                     transformer.start(composition, outputFile.absolutePath)
                 } else {
                     val videoMediaItem = buildClippedMediaItem(Uri.parse(videoUriString!!))
+                    val combinedEffects = Effects(
+                        buildAudioProcessorsFor(project.effectiveDurationMs),
+                        videoEffects
+                    )
                     val editedItem = EditedMediaItem.Builder(videoMediaItem)
-                        .setEffects(effects)
+                        .setEffects(combinedEffects)
                         .build()
                     transformer.start(editedItem, outputFile.absolutePath)
                 }
@@ -317,6 +386,7 @@ class VideoExportManager(private val context: Context) {
                 outputFile.delete()
                 activeBackdropFile?.delete()
                 activeBackdropFile = null
+                ExportForegroundService.stop(context)
                 Log.e(TAG, "Failed to start export", e)
                 _exportState.value = ExportUiState.Error(
                     e.localizedMessage ?: "No se pudo iniciar la exportación de video."
@@ -416,6 +486,39 @@ class VideoExportManager(private val context: Context) {
         }
     }
 
+    fun restoreCompletedExport(
+        filePath: String?,
+        fallbackDurationMs: Long,
+        width: Int,
+        height: Int
+    ) {
+        mainHandler.post {
+            if (activeTransformer != null) return@post
+            val file = filePath?.takeIf { it.isNotBlank() }?.let { File(it) }
+            if (file != null && file.exists() && file.length() > 0L) {
+                val realDur = runCatching {
+                    val mmr = android.media.MediaMetadataRetriever()
+                    try {
+                        mmr.setDataSource(file.absolutePath)
+                        mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+                            ?.toLongOrNull()
+                    } finally {
+                        runCatching { mmr.release() }
+                    }
+                }.getOrNull() ?: fallbackDurationMs
+                _exportState.value = ExportUiState.Completed(
+                    outputFilePath = file.absolutePath,
+                    fileSizeBytes = file.length(),
+                    durationMs = realDur.coerceAtLeast(0L),
+                    width = width,
+                    height = height
+                )
+            } else {
+                _exportState.value = ExportUiState.Idle
+            }
+        }
+    }
+
     fun resetState() {
         mainHandler.post {
             if (activeTransformer == null) {
@@ -433,6 +536,7 @@ class VideoExportManager(private val context: Context) {
                 file.delete()
             }
         }
+        ExportForegroundService.stop(context)
         if (resetToIdle) {
             _exportState.value = ExportUiState.Idle
         }
@@ -448,11 +552,16 @@ class VideoExportManager(private val context: Context) {
                 when (state) {
                     Transformer.PROGRESS_STATE_AVAILABLE -> {
                         val pct = holder.progress.coerceIn(0, 99)
+                        val statusMsg = "Renderizando H.264/AAC ${width}×${height} · $pct%"
                         _exportState.value = ExportUiState.Exporting(
                             progressPercent = pct,
-                            statusText = "Renderizando H.264/AAC ${width}×${height} · $pct%",
+                            statusText = statusMsg,
                             elapsedMs = elapsed
                         )
+                        if (lastNotifiedPercent < 0 || pct - lastNotifiedPercent >= 5) {
+                            lastNotifiedPercent = pct
+                            ExportForegroundService.startOrUpdate(context, pct, statusMsg)
+                        }
                         mainHandler.postDelayed(this, 150L)
                     }
                     Transformer.PROGRESS_STATE_WAITING_FOR_AVAILABILITY -> {
@@ -486,7 +595,8 @@ class VideoExportManager(private val context: Context) {
         fun pruneOldExports(
             exportsDir: File,
             keepMaxFiles: Int = 5,
-            excludeFile: File? = null
+            excludeFile: File? = null,
+            excludeFiles: Set<String> = emptySet()
         ): Int {
             if (!exportsDir.exists() || !exportsDir.isDirectory) return 0
             val mp4Files = exportsDir.listFiles()
@@ -494,9 +604,12 @@ class VideoExportManager(private val context: Context) {
                 ?.sortedByDescending { it.lastModified() }
                 ?: return 0
             if (mp4Files.size <= keepMaxFiles) return 0
+            val protectedSet = HashSet<String>(excludeFiles).apply {
+                if (excludeFile != null) add(excludeFile.absolutePath)
+            }
             var deleted = 0
             mp4Files.drop(keepMaxFiles).forEach { file ->
-                if (excludeFile == null || file.absolutePath != excludeFile.absolutePath) {
+                if (file.absolutePath !in protectedSet) {
                     if (file.delete()) deleted++
                 }
             }

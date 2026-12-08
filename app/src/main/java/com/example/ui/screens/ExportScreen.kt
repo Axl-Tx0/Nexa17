@@ -1,6 +1,11 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -18,6 +23,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -27,14 +33,19 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -44,13 +55,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.example.domain.model.AspectRatioFormat
 import com.example.domain.model.ExportQuality
+import com.example.domain.model.VideoFitMode
 import com.example.domain.model.VideoProject
 import com.example.domain.model.dimensionsFor
+import com.example.domain.model.estimateExportSizeBytes
 import com.example.engine.render.ExportUiState
 import com.example.ui.components.NexaCard
 import com.example.ui.components.NexaMetricChip
@@ -83,15 +99,48 @@ fun ExportScreen(
     onStepNavigate: (Int) -> Unit,
     onSelectQuality: (ExportQuality) -> Unit,
     onSelectAspectRatio: (AspectRatioFormat) -> Unit,
+    onSelectVideoFitMode: (VideoFitMode) -> Unit = {},
+    onUpdateAudioMix: (Float?, Long?, Long?) -> Unit = { _, _, _ -> },
     onStartExport: () -> Unit,
     onCancelExport: () -> Unit,
     onSaveToGallery: () -> Unit,
+    isSavingToGallery: Boolean = false,
     onBuildShareIntent: (String) -> Intent?,
     onExportSubtitles: (String) -> Unit = {},
-    onBuildSubtitleShareIntent: (String) -> Intent? = { null }
+    onBuildSubtitleShareIntent: (String) -> Intent? = { null },
+    onCreateNewProject: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val (targetW, targetH) = project.aspectRatio.dimensionsFor(project.exportQuality)
+
+    val notificationLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        onStartExport()
+    }
+
+    fun launchExportWithNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                return
+            }
+        }
+        onStartExport()
+    }
+
+    val isExportingNow = exportState is ExportUiState.Exporting
+    DisposableEffect(view, isExportingNow) {
+        view.keepScreenOn = isExportingNow
+        onDispose {
+            view.keepScreenOn = false
+        }
+    }
 
     val completedPath = (exportState as? ExportUiState.Completed)?.outputFilePath
     var exportedPlaying by remember { mutableStateOf(false) }
@@ -213,14 +262,130 @@ fun ExportScreen(
                         }
                     }
 
+                    if (project.videoUri != null) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text("Encuadre de video", style = MaterialTheme.typography.labelLarge, color = NexaPureWhite)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            VideoFitMode.entries.forEach { mode ->
+                                val selected = project.videoFitMode == mode
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (selected) NexaElectricBlue.copy(alpha = 0.24f) else NexaSurfaceElevated,
+                                    border = BorderStroke(
+                                        if (selected) 1.5.dp else 1.dp,
+                                        if (selected) NexaBrightCyan else NexaSurfaceBorder
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable(enabled = exportState !is ExportUiState.Exporting) {
+                                            onSelectVideoFitMode(mode)
+                                        }
+                                        .testTag("export_fit_${mode.name}")
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
+                                    ) {
+                                        Text(
+                                            text = mode.label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = NexaPureWhite,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = if (mode == VideoFitMode.FIT_BLUR_BACKDROP) "Sin recorte + Blur" else "Pantalla completa",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = NexaIceGray,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     Spacer(modifier = Modifier.height(14.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Volumen de música", style = MaterialTheme.typography.labelLarge, color = NexaPureWhite)
+                        Text(
+                            text = "${(project.audioVolumePercent * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = NexaBrightCyan,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Slider(
+                        value = project.audioVolumePercent.coerceIn(0f, 1.5f),
+                        onValueChange = { vol -> onUpdateAudioMix(vol, null, null) },
+                        valueRange = 0f..1.5f,
+                        enabled = exportState !is ExportUiState.Exporting,
+                        colors = SliderDefaults.colors(
+                            thumbColor = NexaBrightCyan,
+                            activeTrackColor = NexaElectricBlue,
+                            inactiveTrackColor = NexaSurfaceElevated
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("export_audio_volume_slider")
+                    )
+
+                    Text("Fundido de entrada / salida (Fade)", style = MaterialTheme.typography.labelMedium, color = NexaIceGray)
+                    Spacer(modifier = Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        NexaMetricChip(label = "CÓDEC", value = "H.264 / AAC", modifier = Modifier.weight(1f))
+                        listOf(0L to "In 0s", 1_500L to "In 1.5s", 3_000L to "In 3s").forEach { (ms, label) ->
+                            FilterChip(
+                                selected = project.audioFadeInMs == ms,
+                                onClick = { if (exportState !is ExportUiState.Exporting) onUpdateAudioMix(null, ms, null) },
+                                label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = NexaElectricBlue.copy(alpha = 0.28f),
+                                    selectedLabelColor = NexaBrightCyan
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("export_fade_in_$ms")
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf(0L to "Out 0s", 1_500L to "Out 1.5s", 3_000L to "Out 3s").forEach { (ms, label) ->
+                            FilterChip(
+                                selected = project.audioFadeOutMs == ms,
+                                onClick = { if (exportState !is ExportUiState.Exporting) onUpdateAudioMix(null, null, ms) },
+                                label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = NexaElectricBlue.copy(alpha = 0.28f),
+                                    selectedLabelColor = NexaBrightCyan
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("export_fade_out_$ms")
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+                    val estBytes = estimateExportSizeBytes(project.effectiveDurationMs, project.exportQuality)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        NexaMetricChip(
+                            label = "PESO EST.",
+                            value = if (estBytes > 0L) "~${formatFileSize(estBytes)}" else "--",
+                            modifier = Modifier.weight(1f)
+                        )
                         NexaMetricChip(label = "SUBTÍTULOS", value = "${project.phrases.size} frases", modifier = Modifier.weight(1f))
                         NexaMetricChip(
                             label = "FUENTE",
                             value = when {
-                                project.videoUri == null && !project.backgroundImageUri.isNullOrBlank() -> "Audio + Imagen"
+                                project.videoUri == null && !project.backgroundImageUri.isNullOrBlank() -> "Audio + Foto"
                                 project.videoUri == null -> "Solo audio"
                                 project.useOriginalAudio -> "MP4 original"
                                 else -> "MP4 + Audio"
@@ -394,8 +559,13 @@ fun ExportScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 NexaPrimaryButton(
-                                    text = if (exportState.savedToGalleryUri != null) "En Galería" else "Guardar Galería",
-                                    icon = Icons.Default.SaveAlt,
+                                    text = when {
+                                        isSavingToGallery -> "Guardando..."
+                                        exportState.savedToGalleryUri != null -> "En Galería ✓"
+                                        else -> "Guardar Galería"
+                                    },
+                                    icon = if (exportState.savedToGalleryUri != null) Icons.Default.CheckCircle else Icons.Default.SaveAlt,
+                                    enabled = !isSavingToGallery && exportState.savedToGalleryUri == null,
                                     onClick = onSaveToGallery,
                                     testTagName = "export_save_gallery_button",
                                     modifier = Modifier.weight(1f)
@@ -419,9 +589,21 @@ fun ExportScreen(
                                 icon = Icons.Default.MovieCreation,
                                 onClick = {
                                     exportedPreviewPlayer.pause()
-                                    onStartExport()
+                                    launchExportWithNotificationPermission()
                                 },
                                 testTagName = "export_again_button",
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            Spacer(modifier = Modifier.height(10.dp))
+                            NexaPrimaryButton(
+                                text = "CREAR NUEVO PROYECTO",
+                                icon = Icons.Default.AddCircleOutline,
+                                onClick = {
+                                    exportedPreviewPlayer.pause()
+                                    onCreateNewProject()
+                                },
+                                testTagName = "export_create_new_project_button",
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
@@ -444,7 +626,7 @@ fun ExportScreen(
                             NexaPrimaryButton(
                                 text = "REINTENTAR EXPORTACIÓN MP4",
                                 icon = Icons.Default.MovieCreation,
-                                onClick = onStartExport,
+                                onClick = { launchExportWithNotificationPermission() },
                                 testTagName = "export_retry_button",
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -462,7 +644,7 @@ fun ExportScreen(
                             NexaPrimaryButton(
                                 text = "EXPORTAR VIDEO MP4",
                                 icon = Icons.Default.MovieCreation,
-                                onClick = onStartExport,
+                                onClick = { launchExportWithNotificationPermission() },
                                 testTagName = "export_start_button",
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -474,7 +656,7 @@ fun ExportScreen(
                             text = "EXPORTAR VIDEO MP4 (${project.exportQuality.label})",
                             icon = Icons.Default.MovieCreation,
                             enabled = project.effectiveAudioUri != null,
-                            onClick = onStartExport,
+                            onClick = { launchExportWithNotificationPermission() },
                             testTagName = "export_start_button",
                             modifier = Modifier.fillMaxWidth()
                         )

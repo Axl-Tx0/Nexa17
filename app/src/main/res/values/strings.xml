@@ -8,4 +8,27 @@
     <string name="nav_projects">Proyectos</string>
     <string name="nav_downloads">Offline</string>
     <string name="nav_settings">Ajustes</string>
+    <string name="cd_open_settings">Abrir configuración</string>
+    <string name="cd_project_options">Opciones del proyecto</string>
+    <string name="cd_project_thumbnail">Miniatura del proyecto</string>
+    <string name="cd_promo_banner">Banner de creación de videos musicales profesionales</string>
+    <string name="home_service_status_label">Estado del servicio</string>
+    <string name="home_connected_to_label">Conectado a:</string>
+    <string name="home_cta_create_project">Crear Nuevo Proyecto</string>
+    <string name="home_quick_projects_title">Mis Proyectos</string>
+    <string name="home_quick_projects_sub">Gestiona tus videos</string>
+    <string name="home_quick_sync_title">Sincronizar</string>
+    <string name="home_quick_sync_sub">Voz y estilos</string>
+    <string name="home_quick_styles_title">Estilos</string>
+    <string name="home_quick_styles_sub">Explora y elige</string>
+    <string name="home_quick_export_title">Exportar</string>
+    <string name="home_quick_export_sub">MP4 en alta calidad</string>
+    <string name="home_promo_line_1">Videos musicales</string>
+    <string name="home_promo_line_2">profesionales</string>
+    <string name="home_promo_subtitle">Sincronización vocal • 1080p MP4</string>
+    <string name="home_recent_projects_title">Proyectos recientes</string>
+    <string name="home_see_all">Ver todos</string>
+    <string name="home_empty_projects_title">Sin proyectos recientes</string>
+    <string name="home_empty_projects_subtitle">Crea tu primer video musical con letras sincronizadas</string>
+    <string name="app_created_by">Creado por Axl</string>
 </resources>

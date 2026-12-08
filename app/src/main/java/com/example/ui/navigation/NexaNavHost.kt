@@ -1,34 +1,54 @@
 package com.example.ui.navigation
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -48,12 +68,14 @@ import com.example.ui.screens.ProjectsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SyncScreen
 import com.example.ui.theme.NexaBrightCyan
-import com.example.ui.theme.NexaDeepBlack
-import com.example.ui.theme.NexaElectricBlue
+import com.example.ui.theme.NexaHairlineBorder
 import com.example.ui.theme.NexaIceGray
+import com.example.ui.theme.NexaNavBarSurface
+import com.example.ui.theme.NexaNavyCanvas
 import com.example.ui.theme.NexaPureWhite
+import com.example.ui.theme.NexaSkyAccent
 import com.example.ui.theme.NexaSurfaceDark
-import com.example.ui.theme.NexaVoidBlack
+import com.example.ui.viewmodel.NexaAccountUiState
 import com.example.ui.viewmodel.NexaAppViewModel
 import kotlinx.serialization.Serializable
 
@@ -78,7 +100,11 @@ private data class TopLevelDestination(
 )
 
 @Composable
-fun Nexa17App(viewModel: NexaAppViewModel) {
+fun Nexa17App(
+    viewModel: NexaAppViewModel,
+    accountState: NexaAccountUiState = NexaAccountUiState(isInitializing = false),
+    onSignOut: () -> Unit = {}
+) {
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -95,6 +121,11 @@ fun Nexa17App(viewModel: NexaAppViewModel) {
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
     val canUndoSync by viewModel.canUndoSync.collectAsStateWithLifecycle()
     val canRedoSync by viewModel.canRedoSync.collectAsStateWithLifecycle()
+    val isSavingToGallery by viewModel.isSavingToGallery.collectAsStateWithLifecycle()
+    val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
+    val waveformPeaks by viewModel.waveformPeaks.collectAsStateWithLifecycle()
+    val cloudBackedProjectIds by viewModel.cloudBackedProjectIds.collectAsStateWithLifecycle()
+    val isTranscribingAudio by viewModel.isTranscribingAudio.collectAsStateWithLifecycle()
 
     LaunchedEffect(snackbarMessage) {
         val msg = snackbarMessage
@@ -109,7 +140,7 @@ fun Nexa17App(viewModel: NexaAppViewModel) {
             TopLevelDestination(HomeRoute, R.string.nav_home, Icons.Filled.Home, Icons.Outlined.Home, "nav_tab_home"),
             TopLevelDestination(ProjectsRoute, R.string.nav_projects, Icons.Filled.Folder, Icons.Outlined.Folder, "nav_tab_projects"),
             TopLevelDestination(OfflineDownloadsRoute, R.string.nav_downloads, Icons.Filled.CloudDownload, Icons.Outlined.CloudDownload, "nav_tab_offline"),
-            TopLevelDestination(SettingsRoute, R.string.nav_settings, Icons.Filled.Settings, Icons.Outlined.Settings, "nav_tab_settings")
+            TopLevelDestination(SettingsRoute, R.string.nav_settings, Icons.Filled.Tune, Icons.Outlined.Tune, "nav_tab_settings")
         )
     }
 
@@ -121,6 +152,16 @@ fun Nexa17App(viewModel: NexaAppViewModel) {
             currentDestination.hasRoute<OfflineDownloadsRoute>() ||
             currentDestination.hasRoute<SettingsRoute>()
         )
+
+    fun navigateToTopLevel(route: Any) {
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
 
     fun navigateToWorkflowStep(step: Int) {
         val target: Any = when (step) {
@@ -136,8 +177,26 @@ fun Nexa17App(viewModel: NexaAppViewModel) {
         }
     }
 
+    fun openLatestProjectAt(targetRoute: Any, emptyHint: String) {
+        val current = activeProject
+        when {
+            current != null -> {
+                navController.navigate(targetRoute) { launchSingleTop = true }
+            }
+            projects.isNotEmpty() -> {
+                viewModel.openProject(projects.first().id) {
+                    navController.navigate(targetRoute) { launchSingleTop = true }
+                }
+            }
+            else -> {
+                viewModel.showMessage(emptyHint)
+                navController.navigate(NewProjectRoute) { launchSingleTop = true }
+            }
+        }
+    }
+
     Scaffold(
-        containerColor = NexaVoidBlack,
+        containerColor = NexaNavyCanvas,
         snackbarHost = {
             SnackbarHost(hostState = snackbarHostState) { data ->
                 Snackbar(
@@ -150,47 +209,19 @@ fun Nexa17App(viewModel: NexaAppViewModel) {
         },
         bottomBar = {
             if (showBottomBar) {
-                NavigationBar(
-                    containerColor = NexaDeepBlack,
-                    contentColor = NexaPureWhite
-                ) {
-                    topLevelTabs.forEach { tab ->
-                        val selected = when (tab.route) {
+                NexaBottomNavigationBar(
+                    tabs = topLevelTabs,
+                    isSelected = { route ->
+                        when (route) {
                             HomeRoute -> currentDestination?.hasRoute<HomeRoute>() == true
                             ProjectsRoute -> currentDestination?.hasRoute<ProjectsRoute>() == true
                             OfflineDownloadsRoute -> currentDestination?.hasRoute<OfflineDownloadsRoute>() == true
                             SettingsRoute -> currentDestination?.hasRoute<SettingsRoute>() == true
                             else -> false
                         }
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = {
-                                navController.navigate(tab.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) {
-                                        saveState = true
-                                    }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
-                            icon = {
-                                Icon(
-                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                    contentDescription = stringResource(tab.labelRes)
-                                )
-                            },
-                            label = { Text(stringResource(tab.labelRes)) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = NexaPureWhite,
-                                selectedTextColor = NexaBrightCyan,
-                                indicatorColor = NexaElectricBlue.copy(alpha = 0.28f),
-                                unselectedIconColor = NexaIceGray,
-                                unselectedTextColor = NexaIceGray
-                            ),
-                            modifier = Modifier.testTag(tab.tag)
-                        )
-                    }
-                }
+                    },
+                    onSelectTab = ::navigateToTopLevel
+                )
             }
         }
     ) { innerPadding ->
@@ -208,6 +239,7 @@ fun Nexa17App(viewModel: NexaAppViewModel) {
                     HomeScreen(
                         projects = projects,
                         offlineModels = offlineModels,
+                        settings = settings,
                         isOnline = isOnline,
                         onCreateNewProject = { navController.navigate(NewProjectRoute) },
                         onOpenProject = { project ->
@@ -221,15 +253,34 @@ fun Nexa17App(viewModel: NexaAppViewModel) {
                                 navController.navigate(nextRoute)
                             }
                         },
-                        onOpenAllProjects = {
-                            navController.navigate(ProjectsRoute) { launchSingleTop = true }
+                        onOpenProjectStyles = { project ->
+                            viewModel.openProject(project.id) {
+                                navController.navigate(LyricsEditorRoute) { launchSingleTop = true }
+                            }
                         },
-                        onOpenOfflineDownloads = {
-                            navController.navigate(OfflineDownloadsRoute) { launchSingleTop = true }
+                        onDuplicateProject = viewModel::duplicateProject,
+                        onDeleteProject = viewModel::deleteProject,
+                        onOpenAllProjects = { navigateToTopLevel(ProjectsRoute) },
+                        onQuickSync = {
+                            openLatestProjectAt(
+                                targetRoute = SyncRoute,
+                                emptyHint = "Crea un proyecto para sincronizar tu letra con la voz."
+                            )
                         },
-                        onOpenSettings = {
-                            navController.navigate(SettingsRoute) { launchSingleTop = true }
-                        }
+                        onQuickStyles = {
+                            openLatestProjectAt(
+                                targetRoute = LyricsEditorRoute,
+                                emptyHint = "Crea un proyecto para explorar los 1,050 estilos y efectos."
+                            )
+                        },
+                        onQuickExport = {
+                            openLatestProjectAt(
+                                targetRoute = ExportRoute,
+                                emptyHint = "Crea un proyecto antes de exportar tu video en MP4."
+                            )
+                        },
+                        onOpenOfflineDownloads = { navigateToTopLevel(OfflineDownloadsRoute) },
+                        onOpenSettings = { navigateToTopLevel(SettingsRoute) }
                     )
                 }
 
@@ -257,6 +308,7 @@ fun Nexa17App(viewModel: NexaAppViewModel) {
                         ImportMediaScreen(
                             project = current,
                             isProbing = isProbingMedia,
+                            waveformPeaks = waveformPeaks,
                             onBack = { navController.popBackStack() },
                             onStepNavigate = ::navigateToWorkflowStep,
                             onVideoPicked = viewModel::importVideoUri,
@@ -268,6 +320,8 @@ fun Nexa17App(viewModel: NexaAppViewModel) {
                             onToggleUseOriginalAudio = viewModel::setUseOriginalAudio,
                             onUpdateTrimRange = viewModel::updateTrimRange,
                             onResetTrimRange = viewModel::resetTrimRange,
+                            autoSaveEnabled = settings.autoSaveEnabled,
+                            onManualSave = viewModel::saveActiveProjectManually,
                             onContinueToLyrics = { navController.navigate(LyricsEditorRoute) }
                         )
                     }
@@ -283,18 +337,25 @@ fun Nexa17App(viewModel: NexaAppViewModel) {
                             project = current,
                             isOnline = isOnline,
                             isTranslating = isTranslating,
+                            isTranscribingAudio = isTranscribingAudio,
                             onBack = { navController.popBackStack() },
                             onStepNavigate = ::navigateToWorkflowStep,
                             onUpdateLyrics = viewModel::updateRawLyrics,
                             onUpdateSpanishLyrics = viewModel::updateSpanishLyrics,
                             onTranslateToSpanish = viewModel::translateLyricsToSpanishWithAi,
+                            onTranscribeAudio = viewModel::transcribeAudioLyricsWithAi,
+                            onApplyEditedLyricsKeepingTiming = viewModel::applyEditedLyricsKeepingTiming,
                             onApplyPreset = viewModel::applySubtitlePreset,
                             onUpdateStyle = viewModel::updateSubtitleStyle,
                             onUpdateAspectRatio = viewModel::updateAspectRatio,
+                            onUpdateVideoFitMode = viewModel::updateVideoFitMode,
                             favoriteStyleIds = settings.favoriteStyleIds,
                             recentStyleIds = settings.recentStyleIds,
                             onToggleFavoriteStyle = viewModel::toggleFavoriteStyle,
                             onRecordRecentStyle = viewModel::recordRecentStyle,
+                            autoSaveEnabled = settings.autoSaveEnabled,
+                            onManualSave = viewModel::saveActiveProjectManually,
+                            onImportLyricsFile = viewModel::importLyricsFileContent,
                             onProceedToSync = { navController.navigate(SyncRoute) }
                         )
                     }
@@ -311,6 +372,7 @@ fun Nexa17App(viewModel: NexaAppViewModel) {
                             isOnline = isOnline,
                             offlineModels = offlineModels,
                             syncState = syncState,
+                            waveformPeaks = waveformPeaks,
                             onBack = { navController.popBackStack() },
                             onStepNavigate = ::navigateToWorkflowStep,
                             onChangeGranularity = viewModel::updateSyncGranularity,
@@ -320,12 +382,19 @@ fun Nexa17App(viewModel: NexaAppViewModel) {
                             onUpdateWordTiming = viewModel::updateWordTiming,
                             onUpdateTranslationWordTiming = viewModel::updateTranslationWordTiming,
                             onSaveTapSyncedPhrases = viewModel::applyManualTapSyncedPhrases,
+                            onApplyEditedLyricsKeepingTiming = viewModel::applyEditedLyricsKeepingTiming,
                             onShiftAllPhrases = viewModel::shiftAllPhrasesTiming,
                             canUndoSync = canUndoSync,
                             canRedoSync = canRedoSync,
                             onUndoSync = viewModel::undoSyncChange,
                             onRedoSync = viewModel::redoSyncChange,
                             onClearSync = viewModel::clearSynchronization,
+                            onEditPhraseText = viewModel::updatePhraseText,
+                            onDeletePhrase = viewModel::deletePhrase,
+                            onSplitPhrase = viewModel::splitPhrase,
+                            onMergePhraseWithNext = viewModel::mergePhraseWithNext,
+                            autoSaveEnabled = settings.autoSaveEnabled,
+                            onManualSave = viewModel::saveActiveProjectManually,
                             onOpenOfflineDownloads = { navController.navigate(OfflineDownloadsRoute) },
                             onProceedToPreview = { navController.navigate(PreviewRoute) }
                         )
@@ -340,15 +409,19 @@ fun Nexa17App(viewModel: NexaAppViewModel) {
                     } else {
                         PreviewScreen(
                             project = current,
+                            showWatermark = accountState.showNexaWatermark,
                             onBack = { navController.popBackStack() },
                             onStepNavigate = ::navigateToWorkflowStep,
                             onApplyPreset = viewModel::applySubtitlePreset,
                             onUpdateStyle = viewModel::updateSubtitleStyle,
                             onUpdateAspectRatio = viewModel::updateAspectRatio,
+                            onUpdateVideoFitMode = viewModel::updateVideoFitMode,
                             favoriteStyleIds = settings.favoriteStyleIds,
                             recentStyleIds = settings.recentStyleIds,
                             onToggleFavoriteStyle = viewModel::toggleFavoriteStyle,
                             onRecordRecentStyle = viewModel::recordRecentStyle,
+                            autoSaveEnabled = settings.autoSaveEnabled,
+                            onManualSave = viewModel::saveActiveProjectManually,
                             onProceedToExport = { navController.navigate(ExportRoute) }
                         )
                     }
@@ -367,12 +440,21 @@ fun Nexa17App(viewModel: NexaAppViewModel) {
                             onStepNavigate = ::navigateToWorkflowStep,
                             onSelectQuality = viewModel::updateExportQuality,
                             onSelectAspectRatio = viewModel::updateAspectRatio,
-                            onStartExport = viewModel::startExport,
+                            onSelectVideoFitMode = viewModel::updateVideoFitMode,
+                            onUpdateAudioMix = viewModel::updateAudioMix,
+                            onStartExport = { viewModel.startExport(showWatermark = accountState.showNexaWatermark) },
                             onCancelExport = viewModel::cancelExport,
                             onSaveToGallery = viewModel::saveExportToGallery,
+                            isSavingToGallery = isSavingToGallery,
                             onBuildShareIntent = viewModel::buildShareIntent,
                             onExportSubtitles = viewModel::exportSubtitlesToDownloads,
-                            onBuildSubtitleShareIntent = viewModel::buildSubtitleShareIntent
+                            onBuildSubtitleShareIntent = viewModel::buildSubtitleShareIntent,
+                            onCreateNewProject = {
+                                navController.navigate(NewProjectRoute) {
+                                    popUpTo<HomeRoute> { inclusive = false }
+                                    launchSingleTop = true
+                                }
+                            }
                         )
                     }
                 }
@@ -382,6 +464,7 @@ fun Nexa17App(viewModel: NexaAppViewModel) {
                     ProjectsScreen(
                         projects = projects,
                         autoSaveEnabled = settings.autoSaveEnabled,
+                        cloudBackedProjectIds = cloudBackedProjectIds,
                         onCreateProject = { navController.navigate(NewProjectRoute) },
                         onOpenProject = { project ->
                             viewModel.openProject(project.id) { loaded ->
@@ -394,6 +477,7 @@ fun Nexa17App(viewModel: NexaAppViewModel) {
                                 navController.navigate(nextRoute)
                             }
                         },
+                        onRenameProject = viewModel::renameProject,
                         onDuplicateProject = viewModel::duplicateProject,
                         onDeleteProject = viewModel::deleteProject
                     )
@@ -418,10 +502,99 @@ fun Nexa17App(viewModel: NexaAppViewModel) {
                     SettingsScreen(
                         settings = settings,
                         cacheSizeBytes = cacheSizeBytes,
+                        accountState = accountState,
+                        appUpdateState = appUpdateState,
+                        onCheckForUpdates = viewModel::checkForAppUpdates,
+                        onPublishAppUpdate = viewModel::publishAppUpdateConfig,
                         onUpdateSettings = viewModel::updateSettings,
                         onRefreshCache = viewModel::refreshCacheSize,
-                        onClearCache = viewModel::clearCache
+                        onClearCache = viewModel::clearCache,
+                        onSignOut = onSignOut
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NexaBottomNavigationBar(
+    tabs: List<TopLevelDestination>,
+    isSelected: (Any) -> Boolean,
+    onSelectTab: (Any) -> Unit
+) {
+    Surface(
+        color = NexaNavBarSurface,
+        tonalElevation = 0.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(NexaHairlineBorder.copy(alpha = 0.75f))
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .height(64.dp)
+                    .padding(horizontal = 8.dp)
+            ) {
+                tabs.forEach { tab ->
+                    val selected = isSelected(tab.route)
+                    val label = stringResource(tab.labelRes)
+                    val contentColor by animateColorAsState(
+                        targetValue = if (selected) NexaSkyAccent else NexaIceGray.copy(alpha = 0.78f),
+                        animationSpec = tween(180),
+                        label = "nav_tab_color"
+                    )
+                    val indicatorWidth by animateDpAsState(
+                        targetValue = if (selected) 52.dp else 0.dp,
+                        animationSpec = tween(220),
+                        label = "nav_tab_indicator"
+                    )
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(60.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelectTab(tab.route) }
+                            .testTag(tab.tag)
+                    ) {
+                        Spacer(modifier = Modifier.weight(1f))
+                        Icon(
+                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                            contentDescription = label,
+                            tint = contentColor,
+                            modifier = Modifier.size(23.dp)
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontSize = 11.5.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                letterSpacing = 0.2.sp
+                            ),
+                            color = contentColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.weight(1f))
+                        Box(
+                            modifier = Modifier
+                                .width(indicatorWidth)
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
+                                .background(NexaSkyAccent)
+                        )
+                    }
                 }
             }
         }

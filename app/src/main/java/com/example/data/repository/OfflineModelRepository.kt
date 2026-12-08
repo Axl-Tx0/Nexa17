@@ -72,18 +72,6 @@ class OfflineModelRepository(
             localFileName = "nexa_phonetic_es_en_v1.json",
             kind = OfflineModelKind.LOCAL_DSP_PROFILE,
             capabilities = listOf("Silabeo Español/Inglés", "Mejora alineación offline", "Pausas por puntuación")
-        ),
-        OfflineModelPack(
-            id = MODEL_ID_WHISPER_TINY,
-            name = "Whisper Tiny Multilingual (GGML)",
-            subtitle = "Pesos neuronales de reconocimiento de voz",
-            description = "Descarga real desde Hugging Face (ggerganov/whisper.cpp) para almacenamiento local de pesos ASR multilingüe. Requiere conexión a Internet para descargar.",
-            version = "ggml-tiny",
-            expectedSizeBytes = 77_691_713L,
-            downloadUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin",
-            localFileName = "ggml-tiny.bin",
-            kind = OfflineModelKind.REMOTE_BINARY,
-            capabilities = listOf("Multilingüe (ES/EN+)", "Pesos locales verificados", "Descarga HTTP real con progreso")
         )
     )
 

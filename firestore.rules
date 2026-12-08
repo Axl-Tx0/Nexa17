@@ -1,0 +1,333 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isVerifiedAdminEmail() {
+      return isAuthenticated() &&
+        ('email' in request.auth.token) &&
+        request.auth.token.email is string &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email.lower() == 'axeldelvalle737@gmail.com';
+    }
+
+    function isAdmin() {
+      return isVerifiedAdminEmail() ||
+        (isAuthenticated() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function hasOnlyAllowedFields(allowed) {
+      return incoming().keys().hasOnly(allowed);
+    }
+
+    function hasAllRequiredFields(required) {
+      return incoming().keys().hasAll(required);
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidUserProfile(data, userId) {
+      return hasOnlyAllowedFields([
+          'uid',
+          'email',
+          'displayName',
+          'photoUrl',
+          'role',
+          'watermarkEnabled',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        hasAllRequiredFields([
+          'uid',
+          'email',
+          'displayName',
+          'role',
+          'watermarkEnabled',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.uid is string &&
+        data.uid == userId &&
+        data.email is string &&
+        data.email.size() >= 3 &&
+        data.email.size() <= 200 &&
+        data.displayName is string &&
+        data.displayName.size() <= 120 &&
+        (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 512)) &&
+        data.role in ['admin', 'user'] &&
+        data.watermarkEnabled is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data, userId) {
+      return hasOnlyAllowedFields(['uid', 'email', 'grantedAt']) &&
+        hasAllRequiredFields(['uid', 'email', 'grantedAt']) &&
+        data.uid is string &&
+        data.uid == userId &&
+        data.email is string &&
+        data.email.lower() == 'axeldelvalle737@gmail.com' &&
+        data.grantedAt is timestamp;
+    }
+
+    function isValidProjectBackup(data, userId, projectId) {
+      return hasOnlyAllowedFields([
+          'projectId',
+          'userId',
+          'name',
+          'aspectRatio',
+          'exportQuality',
+          'videoFitMode',
+          'rawLyrics',
+          'spanishLyrics',
+          'syncGranularity',
+          'syncEngineUsed',
+          'trimStartMs',
+          'trimEndMs',
+          'audioVolumePercent',
+          'audioFadeInMs',
+          'audioFadeOutMs',
+          'subtitleStyle',
+          'phrases',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        hasAllRequiredFields([
+          'projectId',
+          'userId',
+          'name',
+          'aspectRatio',
+          'exportQuality',
+          'videoFitMode',
+          'rawLyrics',
+          'spanishLyrics',
+          'syncGranularity',
+          'syncEngineUsed',
+          'trimStartMs',
+          'trimEndMs',
+          'audioVolumePercent',
+          'audioFadeInMs',
+          'audioFadeOutMs',
+          'subtitleStyle',
+          'phrases',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.projectId is string &&
+        data.projectId == projectId &&
+        data.userId is string &&
+        data.userId == userId &&
+        data.name is string &&
+        data.name.size() >= 1 &&
+        data.name.size() <= 120 &&
+        data.aspectRatio in ['VERTICAL_9_16', 'HORIZONTAL_16_9', 'SQUARE_1_1'] &&
+        data.exportQuality in ['HD_720P', 'FULL_HD_1080P'] &&
+        data.videoFitMode in ['CROP_FILL', 'FIT_BLUR_BACKDROP'] &&
+        data.rawLyrics is string &&
+        data.rawLyrics.size() <= 30000 &&
+        data.spanishLyrics is string &&
+        data.spanishLyrics.size() <= 30000 &&
+        data.syncGranularity in ['WORD_BY_WORD', 'PHRASE_BY_PHRASE'] &&
+        data.syncEngineUsed in ['NONE', 'ONLINE_AI_CLOUD', 'CUSTOM_SERVER', 'OFFLINE_ACOUSTIC_VAD', 'MANUAL'] &&
+        data.trimStartMs is int &&
+        data.trimStartMs >= 0 &&
+        data.trimEndMs is int &&
+        data.trimEndMs >= 0 &&
+        data.audioVolumePercent is number &&
+        data.audioVolumePercent >= 0 &&
+        data.audioVolumePercent <= 1.5 &&
+        data.audioFadeInMs is int &&
+        data.audioFadeInMs >= 0 &&
+        data.audioFadeInMs <= 10000 &&
+        data.audioFadeOutMs is int &&
+        data.audioFadeOutMs >= 0 &&
+        data.audioFadeOutMs <= 10000 &&
+        data.subtitleStyle is map &&
+        data.subtitleStyle.keys().size() >= 1 &&
+        data.subtitleStyle.keys().size() <= 35 &&
+        data.subtitleStyle.preset is string &&
+        data.subtitleStyle.preset.size() <= 40 &&
+        data.subtitleStyle.font is string &&
+        data.subtitleStyle.font.size() <= 40 &&
+        data.phrases is list &&
+        data.phrases.size() <= 600 &&
+        (
+          data.phrases.size() == 0 ||
+          (
+            data.phrases[0] is map &&
+            data.phrases[0].text is string &&
+            data.phrases[0].text.size() <= 500 &&
+            data.phrases[0].startMs is int &&
+            data.phrases[0].endMs is int
+          )
+        ) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAppUpdateConfig(data) {
+      return hasOnlyAllowedFields([
+          'latestVersionCode',
+          'latestVersionName',
+          'releaseNotes',
+          'releaseUrl',
+          'githubRepoSlug',
+          'updatedAt'
+        ]) &&
+        hasAllRequiredFields([
+          'latestVersionCode',
+          'latestVersionName',
+          'releaseNotes',
+          'updatedAt'
+        ]) &&
+        data.latestVersionCode is int &&
+        data.latestVersionCode >= 1 &&
+        data.latestVersionCode <= 1000000 &&
+        data.latestVersionName is string &&
+        data.latestVersionName.size() >= 1 &&
+        data.latestVersionName.size() <= 40 &&
+        data.releaseNotes is string &&
+        data.releaseNotes.size() <= 1000 &&
+        (!('releaseUrl' in data) || (data.releaseUrl is string && data.releaseUrl.size() <= 512)) &&
+        (!('githubRepoSlug' in data) || (data.githubRepoSlug is string && data.githubRepoSlug.size() <= 120)) &&
+        data.updatedAt is timestamp;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt <= request.time &&
+        incoming().updatedAt <= request.time &&
+        (isAdmin() || (incoming().role == 'user' && incoming().watermarkEnabled == true));
+
+      allow update: if isValidId(userId) &&
+        (isOwner(userId) || isAdmin()) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt <= request.time &&
+        (
+          isAdmin() ||
+          (
+            incoming().role == existing().role &&
+            incoming().watermarkEnabled == existing().watermarkEnabled &&
+            incoming().role == 'user' &&
+            incoming().watermarkEnabled == true
+          )
+        );
+
+      allow delete: if false;
+
+      match /projects/{projectId} {
+        allow get: if isValidId(userId) && isValidId(projectId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+
+        allow create: if isValidId(userId) &&
+          isValidId(projectId) &&
+          isOwner(userId) &&
+          isValidProjectBackup(incoming(), userId, projectId) &&
+          incoming().createdAt <= request.time &&
+          incoming().updatedAt <= request.time;
+
+        allow update: if isValidId(userId) &&
+          isValidId(projectId) &&
+          isOwner(userId) &&
+          isValidProjectBackup(incoming(), userId, projectId) &&
+          incoming().projectId == existing().projectId &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt <= request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'aspectRatio',
+            'exportQuality',
+            'videoFitMode',
+            'rawLyrics',
+            'spanishLyrics',
+            'syncGranularity',
+            'syncEngineUsed',
+            'trimStartMs',
+            'trimEndMs',
+            'audioVolumePercent',
+            'audioFadeInMs',
+            'audioFadeOutMs',
+            'subtitleStyle',
+            'phrases',
+            'updatedAt'
+          ]);
+
+        allow delete: if isValidId(userId) && isValidId(projectId) && isOwner(userId);
+      }
+    }
+
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        isVerifiedAdminEmail() &&
+        isValidAdminRecord(incoming(), userId) &&
+        incoming().grantedAt <= request.time;
+
+      allow update: if isValidId(userId) &&
+        isOwner(userId) &&
+        isVerifiedAdminEmail() &&
+        isValidAdminRecord(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().grantedAt == existing().grantedAt;
+
+      allow delete: if false;
+    }
+
+    match /app_config/{configId} {
+      allow get: if configId == 'updates' && isAuthenticated();
+      allow list: if false;
+
+      allow create, update: if configId == 'updates' &&
+        isAdmin() &&
+        isValidAppUpdateConfig(incoming()) &&
+        incoming().updatedAt <= request.time;
+
+      allow delete: if false;
+    }
+
+    // Explicit fail-closed catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
