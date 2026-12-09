@@ -1,11 +1,16 @@
 package com.example.ui.screens
 
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -49,10 +55,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.core.AppUpdateChecker
 import com.example.core.AppUpdateState
@@ -62,7 +80,6 @@ import com.example.domain.model.AspectRatioFormat
 import com.example.domain.model.ExportQuality
 import com.example.domain.model.SyncPreference
 import com.example.ui.components.NexaCard
-import com.example.ui.components.NexaOfficialLogo
 import com.example.ui.components.NexaPrimaryButton
 import com.example.ui.components.NexaSecondaryButton
 import com.example.ui.components.NexaTopBar
@@ -71,8 +88,11 @@ import com.example.ui.components.formatFileSize
 import com.example.ui.theme.NexaBrightCyan
 import com.example.ui.theme.NexaElectricBlue
 import com.example.ui.theme.NexaErrorRed
+import com.example.ui.theme.NexaHairlineBorder
+import com.example.ui.theme.NexaHairlineHighlight
 import com.example.ui.theme.NexaIceGray
 import com.example.ui.theme.NexaPureWhite
+import com.example.ui.theme.NexaSkyAccent
 import com.example.ui.theme.NexaSuccessGreen
 import com.example.ui.theme.NexaSurfaceBorder
 import com.example.ui.theme.NexaSurfaceElevated
@@ -680,31 +700,279 @@ fun SettingsScreen(
                 }
             }
 
-            // About NEXA17 with Unmodified Official Logo
+            // Footer card with dynamically resolved installed package version
             item {
-                NexaCard {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        NexaOfficialLogo(size = 56.dp, cornerRadius = 14.dp)
-                        Column {
-                            Text("NEXA17", style = MaterialTheme.typography.titleLarge, color = NexaPureWhite, fontWeight = FontWeight.Bold)
-                            Text("CREATE · SYNC · EXPORT", style = MaterialTheme.typography.labelMedium, color = NexaBrightCyan)
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = "Creado por Axl",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = NexaPureWhite,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = "Versión ${BuildConfig.VERSION_NAME} · Media3 H.264/AAC · Sin claves privadas en el APK",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = NexaIceGray
-                            )
+                val installedVersionName = remember(context) {
+                    resolveInstalledVersionName(context)
+                }
+                SettingsVersionFooterCard(
+                    installedVersionName = installedVersionName
+                )
+            }
+        }
+    }
+}
+
+private fun resolveInstalledVersionName(context: Context): String {
+    val packageVersion = runCatching {
+        @Suppress("DEPRECATION")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.packageManager.getPackageInfo(
+                context.packageName,
+                PackageManager.PackageInfoFlags.of(0)
+            ).versionName
+        } else {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        }
+    }.getOrNull().orEmpty().trim()
+
+    return packageVersion
+        .ifBlank { BuildConfig.VERSION_NAME.trim() }
+        .removePrefix("v")
+        .removePrefix("V")
+}
+
+@Composable
+private fun SettingsVersionFooterCard(
+    installedVersionName: String,
+    modifier: Modifier = Modifier
+) {
+    val cardShape = RoundedCornerShape(20.dp)
+    Surface(
+        shape = cardShape,
+        color = Color.Transparent,
+        border = BorderStroke(
+            width = 1.dp,
+            brush = Brush.verticalGradient(
+                listOf(
+                    NexaHairlineHighlight.copy(alpha = 0.50f),
+                    NexaHairlineBorder.copy(alpha = 0.78f)
+                )
+            )
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .testTag("settings_footer_card")
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Canvas(
+                modifier = Modifier.matchParentSize()
+            ) {
+                val w = size.width
+                val h = size.height
+
+                // Deep dark navy base gradient
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.0f to Color(0xFF0A111F),
+                            0.55f to Color(0xFF060C18),
+                            1.0f to Color(0xFF040812)
+                        )
+                    )
+                )
+
+                // Soft central atmospheric blue glow behind version text
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            NexaElectricBlue.copy(alpha = 0.14f),
+                            Color.Transparent
+                        ),
+                        center = Offset(w * 0.50f, h * 0.42f),
+                        radius = w * 0.48f
+                    ),
+                    radius = w * 0.48f,
+                    center = Offset(w * 0.50f, h * 0.42f)
+                )
+
+                // Bottom-left layered technological blue waves
+                val leftWaveOuter = Path().apply {
+                    moveTo(0f, h * 0.34f)
+                    cubicTo(w * 0.11f, h * 0.56f, w * 0.24f, h * 0.80f, w * 0.42f, h)
+                    lineTo(0f, h)
+                    close()
+                }
+                drawPath(
+                    path = leftWaveOuter,
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            NexaElectricBlue.copy(alpha = 0.28f),
+                            NexaSkyAccent.copy(alpha = 0.14f),
+                            Color.Transparent
+                        ),
+                        start = Offset(0f, h * 0.45f),
+                        end = Offset(w * 0.42f, h)
+                    )
+                )
+
+                val leftWaveInner = Path().apply {
+                    moveTo(0f, h * 0.52f)
+                    cubicTo(w * 0.10f, h * 0.72f, w * 0.20f, h * 0.86f, w * 0.33f, h)
+                    lineTo(0f, h)
+                    close()
+                }
+                drawPath(
+                    path = leftWaveInner,
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            NexaSkyAccent.copy(alpha = 0.24f),
+                            NexaElectricBlue.copy(alpha = 0.10f),
+                            Color.Transparent
+                        ),
+                        start = Offset(0f, h * 0.60f),
+                        end = Offset(w * 0.33f, h)
+                    )
+                )
+
+                val leftRibbon = Path().apply {
+                    moveTo(0f, h * 0.48f)
+                    cubicTo(w * 0.12f, h * 0.66f, w * 0.21f, h * 0.84f, w * 0.36f, h)
+                }
+                drawPath(
+                    path = leftRibbon,
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            NexaBrightCyan.copy(alpha = 0.42f),
+                            NexaElectricBlue.copy(alpha = 0.18f),
+                            Color.Transparent
+                        ),
+                        start = Offset(0f, h * 0.48f),
+                        end = Offset(w * 0.36f, h)
+                    ),
+                    style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
+                )
+
+                // Bottom-right layered technological blue waves
+                val rightWaveOuter = Path().apply {
+                    moveTo(w, h * 0.34f)
+                    cubicTo(w * 0.89f, h * 0.56f, w * 0.76f, h * 0.80f, w * 0.58f, h)
+                    lineTo(w, h)
+                    close()
+                }
+                drawPath(
+                    path = rightWaveOuter,
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            NexaElectricBlue.copy(alpha = 0.28f),
+                            NexaSkyAccent.copy(alpha = 0.14f),
+                            Color.Transparent
+                        ),
+                        start = Offset(w, h * 0.45f),
+                        end = Offset(w * 0.58f, h)
+                    )
+                )
+
+                val rightWaveInner = Path().apply {
+                    moveTo(w, h * 0.52f)
+                    cubicTo(w * 0.90f, h * 0.72f, w * 0.80f, h * 0.86f, w * 0.67f, h)
+                    lineTo(w, h)
+                    close()
+                }
+                drawPath(
+                    path = rightWaveInner,
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            NexaSkyAccent.copy(alpha = 0.24f),
+                            NexaElectricBlue.copy(alpha = 0.10f),
+                            Color.Transparent
+                        ),
+                        start = Offset(w, h * 0.60f),
+                        end = Offset(w * 0.67f, h)
+                    )
+                )
+
+                val rightRibbon = Path().apply {
+                    moveTo(w, h * 0.48f)
+                    cubicTo(w * 0.88f, h * 0.66f, w * 0.79f, h * 0.84f, w * 0.64f, h)
+                }
+                drawPath(
+                    path = rightRibbon,
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            NexaBrightCyan.copy(alpha = 0.42f),
+                            NexaElectricBlue.copy(alpha = 0.18f),
+                            Color.Transparent
+                        ),
+                        start = Offset(w, h * 0.48f),
+                        end = Offset(w * 0.64f, h)
+                    ),
+                    style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 22.dp)
+            ) {
+                Text(
+                    text = buildAnnotatedString {
+                        withStyle(SpanStyle(color = NexaPureWhite, fontWeight = FontWeight.Bold)) {
+                            append("Versión ")
                         }
-                    }
+                        withStyle(SpanStyle(color = NexaSkyAccent, fontWeight = FontWeight.Bold)) {
+                            append(installedVersionName)
+                        }
+                    },
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontSize = 22.sp,
+                        letterSpacing = 0.3.sp
+                    ),
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("settings_footer_version")
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(26.dp)
+                            .height(1.dp)
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(Color.Transparent, NexaIceGray.copy(alpha = 0.72f))
+                                )
+                            )
+                    )
+                    Text(
+                        text = "DERECHOS RESERVADOS POR NEXA17®",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = 0.85.sp
+                        ),
+                        color = NexaPureWhite.copy(alpha = 0.88f),
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .testTag("settings_footer_copyright")
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(26.dp)
+                            .height(1.dp)
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(NexaIceGray.copy(alpha = 0.72f), Color.Transparent)
+                                )
+                            )
+                    )
                 }
             }
         }
