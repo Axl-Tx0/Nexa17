@@ -275,8 +275,14 @@ class NexaAppViewModel(
                     ).collect { remoteState ->
                         when (remoteState) {
                             is AppUpdateState.UpdateAvailable -> {
-                                _appUpdateState.value = remoteState
-                                settingsDataStore.saveMandatoryUpdateCache(remoteState)
+                                val resolvedUrl = AppUpdateChecker.resolveDirectDownloadUrl(
+                                    rawReleaseUrl = remoteState.releaseUrl,
+                                    githubRepoSlug = settings.value.githubRepoSlug,
+                                    currentVersionName = BuildConfig.VERSION_NAME
+                                )
+                                val enriched = remoteState.copy(releaseUrl = resolvedUrl)
+                                _appUpdateState.value = enriched
+                                settingsDataStore.saveMandatoryUpdateCache(enriched)
                             }
                             is AppUpdateState.UpToDate -> {
                                 val current = _appUpdateState.value

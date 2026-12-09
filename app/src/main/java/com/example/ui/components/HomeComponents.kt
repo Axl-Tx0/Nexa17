@@ -3,9 +3,8 @@ package com.example.ui.components
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,7 +14,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -56,9 +54,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -79,19 +84,24 @@ import com.example.R
 import com.example.domain.model.VideoProject
 import com.example.ui.theme.NexaBlueButtonEnd
 import com.example.ui.theme.NexaBlueButtonStart
-import com.example.ui.theme.NexaBrightCyan
 import com.example.ui.theme.NexaCardNavyBottom
 import com.example.ui.theme.NexaCardNavyTop
+import com.example.ui.theme.NexaDarkBlueAccent
 import com.example.ui.theme.NexaElectricBlue
 import com.example.ui.theme.NexaErrorRed
 import com.example.ui.theme.NexaHairlineBorder
 import com.example.ui.theme.NexaHairlineHighlight
+import com.example.ui.theme.NexaHomeCardBottom
+import com.example.ui.theme.NexaHomeCardTop
 import com.example.ui.theme.NexaIceGray
 import com.example.ui.theme.NexaNavyCanvas
 import com.example.ui.theme.NexaPureWhite
+import com.example.ui.theme.NexaSalmonAccent
+import com.example.ui.theme.NexaSalmonSoft
 import com.example.ui.theme.NexaSkyAccent
 import com.example.ui.theme.NexaSuccessGreen
 import com.example.ui.theme.NexaSurfaceDark
+import com.example.ui.theme.NexaVoidBlack
 import com.example.ui.theme.NexaWarningAmber
 import com.example.ui.theme.SpaceGroteskFamily
 import kotlinx.coroutines.Dispatchers
@@ -109,250 +119,419 @@ data class ServiceStatusDisplay(
     val isHealthy: Boolean
 )
 
+/**
+ * Renders the atmospheric black & deep navy backdrop with subtle curved salmon and electric-blue
+ * light ribbons matching the NEXA17 home visual reference.
+ */
+@Composable
+fun HomeAtmosphericBackground(
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+
+        drawRect(
+            brush = Brush.verticalGradient(
+                colorStops = arrayOf(
+                    0.0f to NexaVoidBlack,
+                    0.38f to Color(0xFF050A14),
+                    0.76f to NexaNavyCanvas,
+                    1.0f to NexaVoidBlack
+                )
+            )
+        )
+
+        // Subtle dark navy atmospheric curve sweeping from top-right across top header
+        val topNavySweep = Path().apply {
+            moveTo(0f, h * 0.24f)
+            cubicTo(w * 0.35f, h * 0.10f, w * 0.78f, h * 0.22f, w * 1.05f, h * 0.04f)
+            lineTo(w * 1.05f, -h * 0.05f)
+            lineTo(-w * 0.05f, -h * 0.05f)
+            close()
+        }
+        drawPath(
+            path = topNavySweep,
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    Color(0xFF0A1D3B).copy(alpha = 0.42f),
+                    Color(0xFF061022).copy(alpha = 0.22f),
+                    Color.Transparent
+                ),
+                start = Offset(w * 0.9f, 0f),
+                end = Offset(0f, h * 0.24f)
+            )
+        )
+
+        // Top-left salmon light ribbon behind the N17 logo
+        val topSalmonRibbon = Path().apply {
+            moveTo(-w * 0.08f, h * 0.145f)
+            cubicTo(w * 0.12f, h * 0.085f, w * 0.26f, h * 0.03f, w * 0.44f, -h * 0.01f)
+            lineTo(w * 0.34f, -h * 0.01f)
+            cubicTo(w * 0.18f, h * 0.028f, w * 0.06f, h * 0.075f, -w * 0.08f, h * 0.115f)
+            close()
+        }
+        drawPath(
+            path = topSalmonRibbon,
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    NexaSalmonAccent.copy(alpha = 0.56f),
+                    NexaSalmonSoft.copy(alpha = 0.26f),
+                    Color.Transparent
+                ),
+                start = Offset(0f, h * 0.12f),
+                end = Offset(w * 0.42f, 0f)
+            )
+        )
+
+        // Soft top blue radial highlight around header center
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    NexaElectricBlue.copy(alpha = 0.10f),
+                    Color.Transparent
+                ),
+                center = Offset(w * 0.55f, h * 0.14f),
+                radius = w * 0.65f
+            ),
+            radius = w * 0.65f,
+            center = Offset(w * 0.55f, h * 0.14f)
+        )
+
+        // Bottom-right dark navy curve
+        val bottomNavyWave = Path().apply {
+            moveTo(-w * 0.05f, h * 0.92f)
+            cubicTo(w * 0.36f, h * 0.87f, w * 0.72f, h * 0.81f, w * 1.06f, h * 0.70f)
+            lineTo(w * 1.06f, h * 1.04f)
+            lineTo(-w * 0.05f, h * 1.04f)
+            close()
+        }
+        drawPath(
+            path = bottomNavyWave,
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    Color(0xFF0A2143).copy(alpha = 0.48f),
+                    Color(0xFF061124).copy(alpha = 0.34f)
+                ),
+                start = Offset(w * 0.2f, h * 0.95f),
+                end = Offset(w, h * 0.72f)
+            )
+        )
+
+        // Bottom-right salmon curved ribbons matching the reference artwork
+        val bottomSalmonRibbonUpper = Path().apply {
+            moveTo(w * 0.34f, h * 0.89f)
+            cubicTo(w * 0.64f, h * 0.84f, w * 0.84f, h * 0.78f, w * 1.05f, h * 0.69f)
+            lineTo(w * 1.05f, h * 0.72f)
+            cubicTo(w * 0.84f, h * 0.805f, w * 0.62f, h * 0.855f, w * 0.34f, h * 0.895f)
+            close()
+        }
+        drawPath(
+            path = bottomSalmonRibbonUpper,
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    NexaSalmonSoft.copy(alpha = 0.42f),
+                    NexaSalmonAccent.copy(alpha = 0.60f)
+                ),
+                start = Offset(w * 0.35f, h * 0.89f),
+                end = Offset(w, h * 0.70f)
+            )
+        )
+
+        val bottomSalmonRibbonLower = Path().apply {
+            moveTo(w * 0.56f, h * 0.865f)
+            cubicTo(w * 0.76f, h * 0.845f, w * 0.92f, h * 0.82f, w * 1.05f, h * 0.79f)
+            lineTo(w * 1.05f, h * 0.82f)
+            cubicTo(w * 0.90f, h * 0.845f, w * 0.72f, h * 0.86f, w * 0.56f, h * 0.87f)
+            close()
+        }
+        drawPath(
+            path = bottomSalmonRibbonLower,
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    NexaSalmonAccent.copy(alpha = 0.36f),
+                    NexaSalmonSoft.copy(alpha = 0.48f)
+                ),
+                start = Offset(w * 0.55f, h * 0.87f),
+                end = Offset(w, h * 0.80f)
+            )
+        )
+
+        // Subtle warm salmon edge sheen near very bottom-right
+        val bottomEdgeRibbon = Path().apply {
+            moveTo(w * 0.30f, h * 0.985f)
+            cubicTo(w * 0.64f, h * 0.96f, w * 0.88f, h * 0.945f, w * 1.05f, h * 0.92f)
+            lineTo(w * 1.05f, h * 0.965f)
+            cubicTo(w * 0.85f, h * 0.975f, w * 0.62f, h * 0.985f, w * 0.30f, h * 0.992f)
+            close()
+        }
+        drawPath(
+            path = bottomEdgeRibbon,
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    NexaSalmonAccent.copy(alpha = 0.42f)
+                ),
+                start = Offset(w * 0.32f, h * 0.98f),
+                end = Offset(w, h * 0.93f)
+            )
+        )
+    }
+}
+
 @Composable
 fun HomeHeroHeader(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Box(
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
             .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(top = 18.dp, bottom = 6.dp)
     ) {
-        // Full-bleed atmospheric studio background melting cleanly into the deep navy canvas
-        Image(
-            painter = painterResource(id = R.drawable.img_home_header_bg_1796329815418),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .matchParentSize()
-        )
         Box(
             modifier = Modifier
-                .matchParentSize()
-                .background(
-                    Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.0f to NexaNavyCanvas.copy(alpha = 0.25f),
-                            0.55f to NexaNavyCanvas.copy(alpha = 0.50f),
-                            0.85f to NexaNavyCanvas.copy(alpha = 0.90f),
-                            1.0f to NexaNavyCanvas
-                        )
-                    )
-                )
-        )
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier
                 .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(start = 18.dp, end = 10.dp, top = 16.dp, bottom = 22.dp)
+                .padding(horizontal = 20.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(end = 52.dp)
             ) {
                 NexaOfficialLogo(
                     size = 64.dp,
                     cornerRadius = 16.dp
                 )
-                Column(verticalArrangement = Arrangement.Center) {
-                    Text(
-                        text = buildAnnotatedString {
-                            withStyle(
-                                SpanStyle(
-                                    color = NexaPureWhite,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontStyle = FontStyle.Italic
+                Spacer(modifier = Modifier.width(14.dp))
+                Box(
+                    modifier = Modifier
+                        .width(1.3.dp)
+                        .height(46.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    NexaSalmonAccent.copy(alpha = 0.85f),
+                                    Color.Transparent
                                 )
-                            ) {
-                                append("NEXA")
-                            }
-                            withStyle(
-                                SpanStyle(
-                                    color = NexaSkyAccent,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontStyle = FontStyle.Italic
-                                )
-                            ) {
-                                append("17")
-                            }
-                        },
-                        fontFamily = SpaceGroteskFamily,
-                        fontSize = 31.sp,
-                        lineHeight = 34.sp,
-                        letterSpacing = 0.8.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "CREATE  •  SYNC  •  EXPORT",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            letterSpacing = 1.6.sp
-                        ),
-                        color = NexaPureWhite.copy(alpha = 0.86f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                            )
+                        )
+                )
+                Spacer(modifier = Modifier.width(16.dp))
+                Text(
+                    text = buildAnnotatedString {
+                        withStyle(
+                            SpanStyle(
+                                color = NexaPureWhite,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontStyle = FontStyle.Italic
+                            )
+                        ) {
+                            append("NEXA")
+                        }
+                        withStyle(
+                            SpanStyle(
+                                color = NexaSkyAccent,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontStyle = FontStyle.Italic
+                            )
+                        ) {
+                            append("17")
+                        }
+                    },
+                    fontFamily = SpaceGroteskFamily,
+                    fontSize = 33.sp,
+                    lineHeight = 36.sp,
+                    letterSpacing = 1.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             IconButton(
                 onClick = onOpenSettings,
                 modifier = Modifier
+                    .align(Alignment.CenterEnd)
                     .size(48.dp)
                     .testTag("home_header_settings_button")
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Settings,
                     contentDescription = stringResource(R.string.cd_open_settings),
-                    tint = NexaPureWhite.copy(alpha = 0.92f),
+                    tint = NexaPureWhite.copy(alpha = 0.94f),
                     modifier = Modifier.size(26.dp)
                 )
             }
         }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Text(
+            text = stringResource(R.string.home_editor_subtitle),
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 4.2.sp
+            ),
+            color = NexaPureWhite.copy(alpha = 0.88f),
+            textAlign = TextAlign.Center,
+            maxLines = 1
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(48.dp)
+                    .height(2.5.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(NexaSalmonAccent)
+            )
+            Box(
+                modifier = Modifier
+                    .width(34.dp)
+                    .height(2.5.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(NexaDarkBlueAccent)
+            )
+        }
     }
 }
 
+/**
+ * Minimalist clapperboard with centered play triangle matching the reference artwork.
+ */
 @Composable
-fun ServiceStatusCard(
-    status: ServiceStatusDisplay,
-    onClick: () -> Unit,
+fun ClapperboardPlayIcon(
+    color: Color,
     modifier: Modifier = Modifier
 ) {
-    val dotColor by animateColorAsState(
-        targetValue = status.statusColor,
-        animationSpec = tween(250),
-        label = "service_status_dot"
-    )
-    val cardShape = RoundedCornerShape(18.dp)
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = (minOf(w, h) * 0.082f).coerceAtLeast(1.8f)
 
-    Surface(
-        shape = cardShape,
-        color = Color.Transparent,
-        border = BorderStroke(
-            width = 1.dp,
-            brush = Brush.verticalGradient(
-                listOf(NexaHairlineHighlight.copy(alpha = 0.65f), NexaHairlineBorder)
-            )
-        ),
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(cardShape)
-            .background(
-                Brush.verticalGradient(listOf(NexaCardNavyTop, NexaCardNavyBottom))
-            )
-            .clickable(onClick = onClick)
-            .testTag("home_service_status_card")
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 14.dp)
-        ) {
-            // Left circular engine badge
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.linearGradient(
-                            if (status.isHealthy) {
-                                listOf(NexaBlueButtonStart, NexaBlueButtonEnd)
-                            } else {
-                                listOf(NexaWarningAmber.copy(alpha = 0.85f), NexaWarningAmber.copy(alpha = 0.45f))
-                            }
-                        )
-                    )
-            ) {
-                Icon(
-                    imageVector = if (status.isHealthy) Icons.Rounded.PlayArrow else Icons.Outlined.CloudOff,
-                    contentDescription = null,
-                    tint = NexaPureWhite,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
+        val bodyTop = h * 0.35f
+        val bodyBottom = h * 0.88f
+        val bodyLeft = w * 0.10f
+        val bodyRight = w * 0.90f
 
-            Spacer(modifier = Modifier.width(12.dp))
+        // Lower rounded film frame
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(bodyLeft, bodyTop),
+            size = Size(bodyRight - bodyLeft, bodyBottom - bodyTop),
+            cornerRadius = CornerRadius(w * 0.12f, w * 0.12f),
+            style = Stroke(width = stroke, join = StrokeJoin.Round)
+        )
 
-            // Left status column
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.home_service_status_label),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = NexaIceGray,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(3.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(dotColor)
-                    )
-                    Text(
-                        text = status.statusText,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = dotColor,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            // Subtle vertical hairline divider
-            Box(
-                modifier = Modifier
-                    .padding(horizontal = 10.dp)
-                    .width(1.dp)
-                    .height(34.dp)
-                    .background(NexaHairlineBorder)
-            )
-
-            // Right connection endpoint column
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.home_connected_to_label),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = NexaIceGray,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(3.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = status.endpointIcon,
-                        contentDescription = null,
-                        tint = NexaSkyAccent,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = status.endpointText,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = NexaSkyAccent,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
+        // Slightly angled top clapper slate bar
+        val clapperPath = Path().apply {
+            moveTo(w * 0.09f, h * 0.25f)
+            lineTo(w * 0.86f, h * 0.11f)
+            lineTo(w * 0.89f, h * 0.27f)
+            lineTo(w * 0.12f, h * 0.36f)
+            close()
         }
+        drawPath(
+            path = clapperPath,
+            color = color,
+            style = Stroke(width = stroke, join = StrokeJoin.Round)
+        )
+
+        // Diagonal clapper stripes
+        drawLine(
+            color = color,
+            start = Offset(w * 0.32f, h * 0.21f),
+            end = Offset(w * 0.24f, h * 0.34f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = color,
+            start = Offset(w * 0.56f, h * 0.165f),
+            end = Offset(w * 0.48f, h * 0.31f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = color,
+            start = Offset(w * 0.76f, h * 0.13f),
+            end = Offset(w * 0.69f, h * 0.28f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+
+        // Play triangle inside body
+        val playPath = Path().apply {
+            moveTo(w * 0.43f, h * 0.50f)
+            lineTo(w * 0.63f, h * 0.615f)
+            lineTo(w * 0.43f, h * 0.73f)
+            close()
+        }
+        drawPath(path = playPath, color = color)
+    }
+}
+
+/**
+ * Minimalist rounded export tray with centered upward arrow matching the reference artwork.
+ */
+@Composable
+fun ExportTrayIcon(
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = (minOf(w, h) * 0.088f).coerceAtLeast(2f)
+
+        // Rounded U-shaped tray
+        val trayPath = Path().apply {
+            moveTo(w * 0.16f, h * 0.54f)
+            lineTo(w * 0.16f, h * 0.74f)
+            quadraticTo(w * 0.16f, h * 0.85f, w * 0.27f, h * 0.85f)
+            lineTo(w * 0.73f, h * 0.85f)
+            quadraticTo(w * 0.84f, h * 0.85f, w * 0.84f, h * 0.74f)
+            lineTo(w * 0.84f, h * 0.54f)
+        }
+        drawPath(
+            path = trayPath,
+            color = color,
+            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+
+        // Upward arrow shaft
+        drawLine(
+            color = color,
+            start = Offset(w * 0.50f, h * 0.62f),
+            end = Offset(w * 0.50f, h * 0.17f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+
+        // Upward arrowhead
+        val arrowHead = Path().apply {
+            moveTo(w * 0.34f, h * 0.33f)
+            lineTo(w * 0.50f, h * 0.16f)
+            lineTo(w * 0.66f, h * 0.33f)
+        }
+        drawPath(
+            path = arrowHead,
+            color = color,
+            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
     }
 }
 
@@ -365,26 +544,28 @@ fun PrimaryCreateProjectButton(
     Surface(
         shape = shape,
         color = Color.Transparent,
-        shadowElevation = 6.dp,
+        shadowElevation = 10.dp,
         border = BorderStroke(
             width = 1.dp,
-            brush = Brush.verticalGradient(
+            brush = Brush.horizontalGradient(
                 listOf(
-                    NexaBrightCyan.copy(alpha = 0.72f),
-                    NexaElectricBlue.copy(alpha = 0.45f)
+                    Color(0xFF4BE0FF).copy(alpha = 0.85f),
+                    NexaElectricBlue.copy(alpha = 0.65f),
+                    Color(0xFF2CB7FF).copy(alpha = 0.75f)
                 )
             )
         ),
         modifier = modifier
             .fillMaxWidth()
-            .height(60.dp)
+            .height(68.dp)
             .clip(shape)
             .background(
-                Brush.horizontalGradient(
-                    colors = listOf(
-                        NexaBlueButtonStart,
-                        NexaElectricBlue,
-                        NexaBlueButtonEnd
+                Brush.linearGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color(0xFF27D5FF),
+                        0.28f to Color(0xFF0A85FF),
+                        0.68f to Color(0xFF004BE0),
+                        1.0f to Color(0xFF0076FF)
                     )
                 )
             )
@@ -397,17 +578,22 @@ fun PrimaryCreateProjectButton(
                 .fillMaxSize()
                 .padding(horizontal = 20.dp)
         ) {
-            Icon(
-                imageVector = Icons.Rounded.MovieCreation,
-                contentDescription = null,
-                tint = NexaPureWhite,
-                modifier = Modifier.size(26.dp)
+            ClapperboardPlayIcon(
+                color = NexaPureWhite,
+                modifier = Modifier.size(34.dp)
+            )
+            Spacer(modifier = Modifier.width(16.dp))
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(30.dp)
+                    .background(NexaPureWhite.copy(alpha = 0.25f))
             )
             Text(
                 text = stringResource(R.string.home_cta_create_project),
                 style = MaterialTheme.typography.titleLarge.copy(
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold
+                    fontSize = 17.5.sp,
+                    fontWeight = FontWeight.Bold
                 ),
                 color = NexaPureWhite,
                 textAlign = TextAlign.Center,
@@ -420,8 +606,69 @@ fun PrimaryCreateProjectButton(
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
-                tint = NexaPureWhite.copy(alpha = 0.9f),
+                tint = NexaPureWhite.copy(alpha = 0.94f),
                 modifier = Modifier.size(24.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun SecondaryHomeActionCard(
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    testTagName: String,
+    modifier: Modifier = Modifier,
+    iconContent: @Composable () -> Unit
+) {
+    val shape = RoundedCornerShape(18.dp)
+    Surface(
+        shape = shape,
+        color = Color.Transparent,
+        border = BorderStroke(
+            width = 1.dp,
+            brush = Brush.verticalGradient(
+                listOf(NexaHairlineHighlight.copy(alpha = 0.55f), NexaHairlineBorder)
+            )
+        ),
+        modifier = modifier
+            .height(122.dp)
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(listOf(NexaHomeCardTop, NexaHomeCardBottom))
+            )
+            .clickable(onClick = onClick)
+            .testTag(testTagName)
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp, vertical = 14.dp)
+        ) {
+            iconContent()
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = NexaPureWhite,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
+                color = NexaIceGray,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -436,163 +683,19 @@ fun QuickActionTile(
     testTagName: String,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(18.dp)
-    Surface(
-        shape = shape,
-        color = Color.Transparent,
-        border = BorderStroke(
-            width = 1.dp,
-            brush = Brush.verticalGradient(
-                listOf(NexaHairlineHighlight.copy(alpha = 0.55f), NexaHairlineBorder)
-            )
-        ),
+    SecondaryHomeActionCard(
+        title = title,
+        subtitle = subtitle,
+        onClick = onClick,
+        testTagName = testTagName,
         modifier = modifier
-            .height(108.dp)
-            .clip(shape)
-            .background(
-                Brush.verticalGradient(listOf(NexaCardNavyTop, NexaCardNavyBottom))
-            )
-            .clickable(onClick = onClick)
-            .testTag(testTagName)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 14.dp)
-        ) {
-            Column(
-                verticalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = title,
-                    tint = NexaSkyAccent,
-                    modifier = Modifier.size(28.dp)
-                )
-                Column {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = NexaPureWhite,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NexaIceGray,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                contentDescription = null,
-                tint = NexaIceGray.copy(alpha = 0.72f),
-                modifier = Modifier.size(20.dp)
-            )
-        }
-    }
-}
-
-@Composable
-fun PromoShowcaseBanner(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val shape = RoundedCornerShape(18.dp)
-    Surface(
-        shape = shape,
-        color = NexaCardNavyBottom,
-        border = BorderStroke(
-            width = 1.dp,
-            brush = Brush.horizontalGradient(
-                listOf(NexaHairlineHighlight.copy(alpha = 0.7f), NexaHairlineBorder)
-            )
-        ),
-        modifier = modifier
-            .fillMaxWidth()
-            .height(106.dp)
-            .clip(shape)
-            .clickable(onClick = onClick)
-            .testTag("home_promo_banner")
-    ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            Image(
-                painter = painterResource(id = R.drawable.img_home_promo_banner_1796329816879),
-                contentDescription = stringResource(R.string.cd_promo_banner),
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-            // Controlled directional scrim ensuring high text contrast on the right half
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.horizontalGradient(
-                            colorStops = arrayOf(
-                                0.0f to Color.Transparent,
-                                0.34f to NexaNavyCanvas.copy(alpha = 0.38f),
-                                0.58f to NexaNavyCanvas.copy(alpha = 0.86f),
-                                1.0f to NexaNavyCanvas.copy(alpha = 0.94f)
-                            )
-                        )
-                    )
-            )
-
-            Column(
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.Center,
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .fillMaxWidth(0.64f)
-                    .padding(end = 18.dp, top = 10.dp, bottom = 10.dp)
-            ) {
-                Text(
-                    text = stringResource(R.string.home_promo_line_1),
-                    fontFamily = SpaceGroteskFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontStyle = FontStyle.Italic,
-                    fontSize = 16.5.sp,
-                    lineHeight = 19.sp,
-                    color = NexaPureWhite,
-                    textAlign = TextAlign.End,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = stringResource(R.string.home_promo_line_2),
-                    fontFamily = SpaceGroteskFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontStyle = FontStyle.Italic,
-                    fontSize = 18.sp,
-                    lineHeight = 21.sp,
-                    color = NexaSkyAccent,
-                    textAlign = TextAlign.End,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = stringResource(R.string.home_promo_subtitle),
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
-                    color = NexaPureWhite.copy(alpha = 0.84f),
-                    textAlign = TextAlign.End,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = title,
+            tint = NexaPureWhite,
+            modifier = Modifier.size(32.dp)
+        )
     }
 }
 

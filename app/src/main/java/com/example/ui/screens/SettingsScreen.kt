@@ -18,13 +18,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.BrandingWatermark
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AdminPanelSettings
-import androidx.compose.material.icons.filled.BrandingWatermark
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.CircularProgressIndicator
@@ -44,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,7 +54,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
+import com.example.core.AppUpdateChecker
 import com.example.core.AppUpdateState
+import kotlinx.coroutines.launch
 import com.example.domain.model.AppSettings
 import com.example.domain.model.AspectRatioFormat
 import com.example.domain.model.ExportQuality
@@ -90,6 +93,9 @@ fun SettingsScreen(
     onSignOut: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    var isPreparingDownload by remember { mutableStateOf(false) }
+    var downloadErrorMessage by remember(appUpdateState) { mutableStateOf<String?>(null) }
     var serverUrlDraft by remember(settings.customAlignmentServerUrl) {
         mutableStateOf(settings.customAlignmentServerUrl)
     }
@@ -163,7 +169,7 @@ fun SettingsScreen(
                                 modifier = Modifier.padding(12.dp)
                             ) {
                                 Icon(
-                                    imageVector = if (isAdmin) Icons.Default.AdminPanelSettings else Icons.Default.BrandingWatermark,
+                                    imageVector = if (isAdmin) Icons.Default.AdminPanelSettings else Icons.AutoMirrored.Filled.BrandingWatermark,
                                     contentDescription = null,
                                     tint = if (isAdmin) NexaSuccessGreen else NexaBrightCyan,
                                     modifier = Modifier.size(28.dp)
@@ -430,6 +436,8 @@ fun SettingsScreen(
                             }
                         }
                         is AppUpdateState.UpdateAvailable -> {
+                            val cleanLatest = appUpdateState.latestVersion.removePrefix("v").removePrefix("V")
+                            val hasDownloadLink = appUpdateState.releaseUrl.isNotBlank() || settings.githubRepoSlug.isNotBlank()
                             Spacer(modifier = Modifier.height(10.dp))
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
@@ -443,9 +451,9 @@ fun SettingsScreen(
                                 ) {
                                     Text(
                                         text = if (appUpdateState.isMandatory) {
-                                            "Actualización obligatoria: v${appUpdateState.latestVersion.removePrefix("v").removePrefix("V")}"
+                                            "Actualización obligatoria: v$cleanLatest"
                                         } else {
-                                            "Nueva actualización detectada: v${appUpdateState.latestVersion.removePrefix("v").removePrefix("V")}"
+                                            "Nueva actualización detectada: v$cleanLatest"
                                         },
                                         style = MaterialTheme.typography.titleSmall,
                                         color = if (appUpdateState.isMandatory) NexaErrorRed else NexaBrightCyan,
@@ -456,25 +464,46 @@ fun SettingsScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = NexaPureWhite
                                     )
-                                    if (appUpdateState.releaseUrl.isNotBlank()) {
-                                        NexaSecondaryButton(
-                                            text = "Ir a descargar actualización",
-                                            icon = Icons.Default.OpenInNew,
+                                    if (hasDownloadLink) {
+                                        NexaPrimaryButton(
+                                            text = if (isPreparingDownload) "INICIANDO DESCARGA..." else "DESCARGA DIRECTA · v$cleanLatest",
+                                            icon = Icons.Default.Download,
+                                            enabled = !isPreparingDownload,
                                             onClick = {
-                                                runCatching {
-                                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(appUpdateState.releaseUrl))
-                                                    context.startActivity(intent)
+                                                coroutineScope.launch {
+                                                    isPreparingDownload = true
+                                                    downloadErrorMessage = null
+                                                    val directUrl = AppUpdateChecker.resolveDirectDownloadUrl(
+                                                        rawReleaseUrl = appUpdateState.releaseUrl,
+                                                        githubRepoSlug = settings.githubRepoSlug,
+                                                        currentVersionName = BuildConfig.VERSION_NAME
+                                                    )
+                                                    isPreparingDownload = false
+                                                    if (directUrl.isNotBlank()) {
+                                                        val opened = runCatching {
+                                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(directUrl)).apply {
+                                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                            }
+                                                            context.startActivity(intent)
+                                                        }.isSuccess
+                                                        if (!opened) {
+                                                            downloadErrorMessage = "No se pudo abrir el navegador para iniciar la descarga."
+                                                        }
+                                                    } else {
+                                                        downloadErrorMessage = "No se encontró un enlace de descarga válido."
+                                                    }
                                                 }
                                             },
-                                            testTagName = "settings_open_release_button",
+                                            testTagName = "settings_direct_download_button",
                                             modifier = Modifier.fillMaxWidth()
                                         )
-                                    } else {
-                                        Text(
-                                            text = "Actualización disponible. Descárgala desde tu enlace oficial o tienda.",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = NexaIceGray
-                                        )
+                                        if (!downloadErrorMessage.isNullOrBlank()) {
+                                            Text(
+                                                text = downloadErrorMessage.orEmpty(),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = NexaErrorRed
+                                            )
+                                        }
                                     }
                                 }
                             }

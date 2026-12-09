@@ -43,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,7 +54,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
+import com.example.core.AppUpdateChecker
 import com.example.core.AppUpdateState
+import kotlinx.coroutines.launch
 import com.example.ui.theme.NexaBrightCyan
 import com.example.ui.theme.NexaElectricBlue
 import com.example.ui.theme.NexaErrorRed
@@ -87,6 +91,8 @@ fun MandatoryUpdateBlockingOverlay(
     ) -> Unit
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    var isPreparingDownload by remember { mutableStateOf(false) }
     var localNotice by remember(update.latestVersion, update.releaseUrl) { mutableStateOf<String?>(null) }
     var showAdminDialog by remember { mutableStateOf(false) }
 
@@ -273,25 +279,46 @@ fun MandatoryUpdateBlockingOverlay(
             Spacer(modifier = Modifier.height(20.dp))
 
             NexaPrimaryButton(
-                text = "ACTUALIZAR AHORA",
+                text = if (isPreparingDownload) "PREPARANDO DESCARGA..." else "DESCARGAR ACTUALIZACIÓN",
                 icon = if (update.releaseUrl.isNotBlank()) Icons.AutoMirrored.Filled.OpenInNew else Icons.Default.SystemUpdate,
+                enabled = !isPreparingDownload,
                 onClick = {
-                    val targetUrl = update.releaseUrl.trim()
-                    if (targetUrl.isNotBlank()) {
-                        val opened = runCatching {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl))
-                            context.startActivity(intent)
-                        }.isSuccess
-                        if (!opened) {
-                            localNotice = "No se pudo abrir el enlace de descarga en este dispositivo."
+                    coroutineScope.launch {
+                        isPreparingDownload = true
+                        localNotice = null
+                        val directUrl = AppUpdateChecker.resolveDirectDownloadUrl(
+                            rawReleaseUrl = update.releaseUrl,
+                            githubRepoSlug = githubRepoSlug,
+                            currentVersionName = BuildConfig.VERSION_NAME
+                        )
+                        isPreparingDownload = false
+                        if (directUrl.isNotBlank()) {
+                            val opened = runCatching {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(directUrl)).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                context.startActivity(intent)
+                            }.isSuccess
+                            if (!opened) {
+                                localNotice = "No se pudo abrir el navegador para iniciar la descarga."
+                            }
+                        } else {
+                            localNotice = "Aún no hay un enlace directo configurado. Pide al administrador publicar el link o repo GitHub."
                         }
-                    } else {
-                        localNotice = "Solicita el enlace oficial de descarga al administrador o actualiza desde tu tienda."
                     }
                 },
                 testTagName = "mandatory_update_download_button",
                 modifier = Modifier.fillMaxWidth()
             )
+            if (update.releaseUrl.isNotBlank() || githubRepoSlug.isNotBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Al pulsar descargar, la descarga de la nueva versión empezará automáticamente en tu navegador.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = NexaIceGray,
+                    textAlign = TextAlign.Center
+                )
+            }
 
             Spacer(modifier = Modifier.height(10.dp))
 

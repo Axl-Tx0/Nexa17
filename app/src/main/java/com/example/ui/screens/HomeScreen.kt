@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,11 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.rounded.CloudUpload
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.Sync
-import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -42,6 +39,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -51,26 +51,27 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.domain.model.AppSettings
 import com.example.domain.model.OfflineModelPack
-import com.example.domain.model.OfflineModelStatus
 import com.example.domain.model.VideoProject
+import com.example.ui.components.ClapperboardPlayIcon
+import com.example.ui.components.ExportTrayIcon
+import com.example.ui.components.HomeAtmosphericBackground
 import com.example.ui.components.HomeHeroHeader
 import com.example.ui.components.PrimaryCreateProjectButton
-import com.example.ui.components.PromoShowcaseBanner
-import com.example.ui.components.QuickActionTile
 import com.example.ui.components.RecentProjectRowCard
-import com.example.ui.components.ServiceStatusCard
-import com.example.ui.components.resolveServiceStatusDisplay
-import com.example.ui.theme.NexaCardNavyBottom
-import com.example.ui.theme.NexaCardNavyTop
+import com.example.ui.components.SecondaryHomeActionCard
 import com.example.ui.theme.NexaElectricBlue
 import com.example.ui.theme.NexaErrorRed
 import com.example.ui.theme.NexaHairlineBorder
+import com.example.ui.theme.NexaHomeCardBottom
+import com.example.ui.theme.NexaHomeCardTop
 import com.example.ui.theme.NexaIceGray
-import com.example.ui.theme.NexaNavyCanvas
 import com.example.ui.theme.NexaPureWhite
+import com.example.ui.theme.NexaSalmonAccent
 import com.example.ui.theme.NexaSkyAccent
 import com.example.ui.theme.NexaSurfaceDark
+import com.example.ui.theme.NexaVoidBlack
 
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun HomeScreen(
     projects: List<VideoProject>,
@@ -89,145 +90,108 @@ fun HomeScreen(
     onOpenOfflineDownloads: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
-    val installedOfflineCount = remember(offlineModels) {
-        offlineModels.count { it.status == OfflineModelStatus.INSTALLED }
-    }
-    val serviceStatus = remember(
-        isOnline,
-        settings.syncPreference,
-        settings.customAlignmentServerUrl,
-        installedOfflineCount
-    ) {
-        resolveServiceStatusDisplay(
-            isOnline = isOnline,
-            syncPreference = settings.syncPreference,
-            customServerUrl = settings.customAlignmentServerUrl,
-            installedOfflineCount = installedOfflineCount
-        )
-    }
-
     var projectPendingDelete by remember { mutableStateOf<VideoProject?>(null) }
 
     Box(
         contentAlignment = Alignment.TopCenter,
         modifier = Modifier
             .fillMaxSize()
-            .background(NexaNavyCanvas)
+            .background(NexaVoidBlack)
     ) {
+        HomeAtmosphericBackground(modifier = Modifier.fillMaxSize())
+
         LazyColumn(
-            contentPadding = PaddingValues(bottom = 24.dp),
+            contentPadding = PaddingValues(bottom = 116.dp),
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 640.dp)
                 .testTag("home_screen")
         ) {
-            // 1. Header with official N17 logo, NEXA17 wordmark, CREATE • SYNC • EXPORT, and Settings access
+            // 1. Header: Original N17 logo + vertical salmon line + NEXA17 + Settings + EDITOR DE VIDEO
             item(key = "home_hero_header") {
                 HomeHeroHeader(onOpenSettings = onOpenSettings)
             }
 
-            // 2. Real Service Status Card (AI Cloud / Local VAD / Offline status)
-            item(key = "home_service_status") {
-                ServiceStatusCard(
-                    status = serviceStatus,
-                    onClick = {
-                        if (!isOnline && installedOfflineCount == 0) {
-                            onOpenOfflineDownloads()
-                        } else {
-                            onOpenSettings()
-                        }
-                    },
-                    modifier = Modifier.padding(horizontal = 16.dp)
+            item { Spacer(modifier = Modifier.height(18.dp)) }
+
+            // 2. Centered App Description
+            item(key = "home_description_section") {
+                Text(
+                    text = stringResource(R.string.home_description),
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        fontSize = 15.5.sp,
+                        lineHeight = 22.sp,
+                        fontWeight = FontWeight.Normal
+                    ),
+                    color = NexaPureWhite.copy(alpha = 0.90f),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 26.dp)
+                        .testTag("home_description_text")
                 )
             }
 
-            item { Spacer(modifier = Modifier.height(14.dp)) }
+            item { Spacer(modifier = Modifier.height(24.dp)) }
 
-            // 3. Primary Hero CTA: CREAR NUEVO PROYECTO
+            // 3. Primary Blue CTA: Crear Nuevo Proyecto
             item(key = "home_primary_cta") {
                 PrimaryCreateProjectButton(
                     onClick = onCreateNewProject,
-                    modifier = Modifier.padding(horizontal = 16.dp)
+                    modifier = Modifier.padding(horizontal = 18.dp)
                 )
             }
 
             item { Spacer(modifier = Modifier.height(14.dp)) }
 
-            // 4. 2x2 Quick Access Grid (Mis Proyectos, Sincronizar, Estilos, Exportar)
-            item(key = "home_quick_grid_row_1") {
+            // 4. Two Secondary Action Cards: Mis Proyectos & Exportar
+            item(key = "home_secondary_actions") {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
+                        .padding(horizontal = 18.dp)
                 ) {
-                    QuickActionTile(
-                        icon = Icons.Rounded.VideoLibrary,
+                    SecondaryHomeActionCard(
                         title = stringResource(R.string.home_quick_projects_title),
                         subtitle = stringResource(R.string.home_quick_projects_sub),
                         onClick = onOpenAllProjects,
                         testTagName = "home_quick_projects",
                         modifier = Modifier.weight(1f)
-                    )
-                    QuickActionTile(
-                        icon = Icons.Rounded.Sync,
-                        title = stringResource(R.string.home_quick_sync_title),
-                        subtitle = stringResource(R.string.home_quick_sync_sub),
-                        onClick = onQuickSync,
-                        testTagName = "home_quick_sync",
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Folder,
+                            contentDescription = stringResource(R.string.home_quick_projects_title),
+                            tint = NexaPureWhite,
+                            modifier = Modifier.size(34.dp)
+                        )
+                    }
 
-            item { Spacer(modifier = Modifier.height(12.dp)) }
-
-            item(key = "home_quick_grid_row_2") {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                ) {
-                    QuickActionTile(
-                        icon = Icons.Rounded.Star,
-                        title = stringResource(R.string.home_quick_styles_title),
-                        subtitle = stringResource(R.string.home_quick_styles_sub),
-                        onClick = onQuickStyles,
-                        testTagName = "home_quick_styles",
-                        modifier = Modifier.weight(1f)
-                    )
-                    QuickActionTile(
-                        icon = Icons.Rounded.CloudUpload,
+                    SecondaryHomeActionCard(
                         title = stringResource(R.string.home_quick_export_title),
                         subtitle = stringResource(R.string.home_quick_export_sub),
                         onClick = onQuickExport,
                         testTagName = "home_quick_export",
                         modifier = Modifier.weight(1f)
-                    )
+                    ) {
+                        ExportTrayIcon(
+                            color = NexaPureWhite,
+                            modifier = Modifier.size(32.dp)
+                        )
+                    }
                 }
             }
 
-            item { Spacer(modifier = Modifier.height(14.dp)) }
+            item { Spacer(modifier = Modifier.height(24.dp)) }
 
-            // 5. Promotional Banner for Professional Music Videos
-            item(key = "home_promo_banner_section") {
-                PromoShowcaseBanner(
-                    onClick = onCreateNewProject,
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
-            }
-
-            item { Spacer(modifier = Modifier.height(18.dp)) }
-
-            // 6. Recent Projects Header
+            // 5. Recent Projects Header
             item(key = "home_recent_header") {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
+                        .padding(horizontal = 18.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -245,48 +209,50 @@ fun HomeScreen(
                         Text(
                             text = stringResource(R.string.home_recent_projects_title),
                             style = MaterialTheme.typography.titleMedium.copy(
-                                fontSize = 16.5.sp,
+                                fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold
                             ),
                             color = NexaPureWhite
                         )
                     }
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(onClick = onOpenAllProjects)
-                            .padding(horizontal = 8.dp, vertical = 6.dp)
-                            .testTag("home_see_all_projects")
-                    ) {
-                        Text(
-                            text = stringResource(R.string.home_see_all),
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold
-                            ),
-                            color = NexaSkyAccent
-                        )
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                            contentDescription = null,
-                            tint = NexaSkyAccent,
-                            modifier = Modifier.size(16.dp)
-                        )
+                    if (projects.isNotEmpty()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(onClick = onOpenAllProjects)
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                                .testTag("home_see_all_projects")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.home_see_all),
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = NexaSkyAccent
+                            )
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                contentDescription = null,
+                                tint = NexaSkyAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
             }
 
-            item { Spacer(modifier = Modifier.height(10.dp)) }
+            item { Spacer(modifier = Modifier.height(12.dp)) }
 
-            // Recent Projects List or Clean Empty State
+            // 6. Recent Projects List or Reference Empty State Card
             if (projects.isEmpty()) {
                 item(key = "home_recent_empty") {
                     EmptyRecentProjectCard(
                         onClick = onCreateNewProject,
-                        modifier = Modifier.padding(horizontal = 16.dp)
+                        modifier = Modifier.padding(horizontal = 18.dp)
                     )
                 }
             } else {
@@ -300,27 +266,9 @@ fun HomeScreen(
                         onOpenStyles = { onOpenProjectStyles(project) },
                         onDuplicate = { onDuplicateProject(project) },
                         onDeleteRequest = { projectPendingDelete = project },
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 5.dp)
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 5.dp)
                     )
                 }
-            }
-
-            item(key = "home_creator_credit") {
-                Spacer(modifier = Modifier.height(14.dp))
-                Text(
-                    text = stringResource(R.string.app_created_by),
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        letterSpacing = 0.6.sp
-                    ),
-                    color = NexaIceGray.copy(alpha = 0.65f),
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .testTag("home_creator_credit")
-                )
             }
         }
     }
@@ -360,7 +308,7 @@ private fun EmptyRecentProjectCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(20.dp)
     Surface(
         shape = shape,
         color = Color.Transparent,
@@ -368,40 +316,52 @@ private fun EmptyRecentProjectCard(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(Brush.verticalGradient(listOf(NexaCardNavyTop, NexaCardNavyBottom)))
+            .background(Brush.verticalGradient(listOf(NexaHomeCardTop, NexaHomeCardBottom)))
             .clickable(onClick = onClick)
             .testTag("home_empty_projects_card")
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 26.dp)
         ) {
-            Box(
-                contentAlignment = Alignment.Center,
+            ClapperboardPlayIcon(
+                color = NexaIceGray.copy(alpha = 0.70f),
+                modifier = Modifier.size(40.dp)
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = stringResource(R.string.home_empty_projects_title),
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = 16.5.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = NexaPureWhite,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = stringResource(R.string.home_empty_projects_subtitle),
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                color = NexaIceGray,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            Canvas(
                 modifier = Modifier
-                    .size(46.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(NexaElectricBlue.copy(alpha = 0.14f))
+                    .width(56.dp)
+                    .height(6.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.FolderOpen,
-                    contentDescription = null,
-                    tint = NexaSkyAccent,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.home_empty_projects_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = NexaPureWhite
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = stringResource(R.string.home_empty_projects_subtitle),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = NexaIceGray
+                val arcPath = Path().apply {
+                    moveTo(0f, size.height * 0.78f)
+                    quadraticTo(size.width * 0.5f, 0f, size.width, size.height * 0.78f)
+                }
+                drawPath(
+                    path = arcPath,
+                    color = NexaSalmonAccent,
+                    style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round)
                 )
             }
         }

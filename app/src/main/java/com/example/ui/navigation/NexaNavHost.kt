@@ -3,6 +3,7 @@ package com.example.ui.navigation
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,14 +20,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -42,6 +41,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -71,12 +72,10 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SyncScreen
 import com.example.ui.theme.NexaBrightCyan
 import com.example.ui.theme.NexaHairlineBorder
-import com.example.ui.theme.NexaIceGray
-import com.example.ui.theme.NexaNavBarSurface
-import com.example.ui.theme.NexaNavyCanvas
 import com.example.ui.theme.NexaPureWhite
 import com.example.ui.theme.NexaSkyAccent
 import com.example.ui.theme.NexaSurfaceDark
+import com.example.ui.theme.NexaVoidBlack
 import com.example.ui.viewmodel.NexaAccountUiState
 import com.example.ui.viewmodel.NexaAppViewModel
 import kotlinx.serialization.Serializable
@@ -144,17 +143,16 @@ fun Nexa17App(
         listOf(
             TopLevelDestination(HomeRoute, R.string.nav_home, Icons.Filled.Home, Icons.Outlined.Home, "nav_tab_home"),
             TopLevelDestination(ProjectsRoute, R.string.nav_projects, Icons.Filled.Folder, Icons.Outlined.Folder, "nav_tab_projects"),
-            TopLevelDestination(OfflineDownloadsRoute, R.string.nav_downloads, Icons.Filled.CloudDownload, Icons.Outlined.CloudDownload, "nav_tab_offline"),
-            TopLevelDestination(SettingsRoute, R.string.nav_settings, Icons.Filled.Tune, Icons.Outlined.Tune, "nav_tab_settings")
+            TopLevelDestination(SettingsRoute, R.string.nav_settings, Icons.Filled.Settings, Icons.Outlined.Settings, "nav_tab_settings")
         )
     }
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
+    val isHomeRoute = currentDestination != null && currentDestination.hasRoute<HomeRoute>()
     val showBottomBar = currentDestination != null && (
-        currentDestination.hasRoute<HomeRoute>() ||
+        isHomeRoute ||
             currentDestination.hasRoute<ProjectsRoute>() ||
-            currentDestination.hasRoute<OfflineDownloadsRoute>() ||
             currentDestination.hasRoute<SettingsRoute>()
         )
 
@@ -202,7 +200,7 @@ fun Nexa17App(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
-            containerColor = NexaNavyCanvas,
+            containerColor = NexaVoidBlack,
         snackbarHost = {
             SnackbarHost(hostState = snackbarHostState) { data ->
                 Snackbar(
@@ -219,10 +217,9 @@ fun Nexa17App(
                     tabs = topLevelTabs,
                     isSelected = { route ->
                         when (route) {
-                            HomeRoute -> currentDestination?.hasRoute<HomeRoute>() == true
-                            ProjectsRoute -> currentDestination?.hasRoute<ProjectsRoute>() == true
-                            OfflineDownloadsRoute -> currentDestination?.hasRoute<OfflineDownloadsRoute>() == true
-                            SettingsRoute -> currentDestination?.hasRoute<SettingsRoute>() == true
+                            HomeRoute -> currentDestination.hasRoute<HomeRoute>()
+                            ProjectsRoute -> currentDestination.hasRoute<ProjectsRoute>()
+                            SettingsRoute -> currentDestination.hasRoute<SettingsRoute>()
                             else -> false
                         }
                     },
@@ -234,7 +231,7 @@ fun Nexa17App(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(bottom = innerPadding.calculateBottomPadding())
+                .padding(bottom = if (isHomeRoute) 0.dp else innerPadding.calculateBottomPadding())
         ) {
             NavHost(
                 navController = navController,
@@ -549,36 +546,47 @@ private fun NexaBottomNavigationBar(
     isSelected: (Any) -> Boolean,
     onSelectTab: (Any) -> Unit
 ) {
-    Surface(
-        color = NexaNavBarSurface,
-        tonalElevation = 0.dp,
-        modifier = Modifier.fillMaxWidth()
+    val dockShape = RoundedCornerShape(22.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 18.dp, vertical = 12.dp)
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(NexaHairlineBorder.copy(alpha = 0.75f))
-            )
+        Surface(
+            shape = dockShape,
+            color = Color.Transparent,
+            shadowElevation = 12.dp,
+            border = BorderStroke(1.dp, NexaHairlineBorder.copy(alpha = 0.85f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(dockShape)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color(0xFF0E1626).copy(alpha = 0.94f),
+                            Color(0xFF080E1A).copy(alpha = 0.96f)
+                        )
+                    )
+                )
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .height(64.dp)
-                    .padding(horizontal = 8.dp)
+                    .height(68.dp)
+                    .padding(horizontal = 10.dp)
             ) {
                 tabs.forEach { tab ->
                     val selected = isSelected(tab.route)
                     val label = stringResource(tab.labelRes)
                     val contentColor by animateColorAsState(
-                        targetValue = if (selected) NexaSkyAccent else NexaIceGray.copy(alpha = 0.78f),
+                        targetValue = if (selected) NexaSkyAccent else NexaPureWhite.copy(alpha = 0.82f),
                         animationSpec = tween(180),
                         label = "nav_tab_color"
                     )
                     val indicatorWidth by animateDpAsState(
-                        targetValue = if (selected) 52.dp else 0.dp,
+                        targetValue = if (selected) 46.dp else 0.dp,
                         animationSpec = tween(220),
                         label = "nav_tab_indicator"
                     )
@@ -588,8 +596,8 @@ private fun NexaBottomNavigationBar(
                         verticalArrangement = Arrangement.Center,
                         modifier = Modifier
                             .weight(1f)
-                            .height(60.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .height(64.dp)
+                            .clip(RoundedCornerShape(14.dp))
                             .clickable { onSelectTab(tab.route) }
                             .testTag(tab.tag)
                     ) {
@@ -598,13 +606,13 @@ private fun NexaBottomNavigationBar(
                             imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
                             contentDescription = label,
                             tint = contentColor,
-                            modifier = Modifier.size(23.dp)
+                            modifier = Modifier.size(24.dp)
                         )
-                        Spacer(modifier = Modifier.height(3.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = label,
                             style = MaterialTheme.typography.labelMedium.copy(
-                                fontSize = 11.5.sp,
+                                fontSize = 12.sp,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                 letterSpacing = 0.2.sp
                             ),

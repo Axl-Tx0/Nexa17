@@ -46,4 +46,44 @@ class AppUpdateCheckerTest {
         assertEquals("axl/nexa17", AppUpdateChecker.normalizeRepoSlug("axl/nexa17"))
         assertEquals(null, AppUpdateChecker.normalizeRepoSlug("invalid-slug"))
     }
+
+    @Test
+    fun `normalizeDirectDownloadUrl converts Drive Dropbox and GitHub blob links to direct download`() {
+        assertEquals(
+            "https://drive.google.com/uc?export=download&id=1AbCdEfGhI",
+            AppUpdateChecker.normalizeDirectDownloadUrl("https://drive.google.com/file/d/1AbCdEfGhI/view?usp=sharing")
+        )
+        assertEquals(
+            "https://www.dropbox.com/s/abc123/nexa17.apk?dl=1",
+            AppUpdateChecker.normalizeDirectDownloadUrl("https://www.dropbox.com/s/abc123/nexa17.apk?dl=0")
+        )
+        assertEquals(
+            "https://raw.githubusercontent.com/axl/nexa17/main/releases/app.apk",
+            AppUpdateChecker.normalizeDirectDownloadUrl("https://github.com/axl/nexa17/blob/main/releases/app.apk")
+        )
+    }
+
+    @Test
+    fun `extractDirectAssetUrlFromReleaseJson prefers apk browser_download_url`() {
+        val rawJson = """
+            {
+              "tag_name": "v1.1",
+              "assets": [
+                {
+                  "name": "checksums.txt",
+                  "browser_download_url": "https://github.com/axl/nexa17/releases/download/v1.1/checksums.txt"
+                },
+                {
+                  "name": "NEXA17-v1.1.apk",
+                  "browser_download_url": "https://github.com/axl/nexa17/releases/download/v1.1/NEXA17-v1.1.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        assertEquals(
+            "https://github.com/axl/nexa17/releases/download/v1.1/NEXA17-v1.1.apk",
+            AppUpdateChecker.extractDirectAssetUrlFromReleaseJson(rawJson)
+        )
+    }
 }

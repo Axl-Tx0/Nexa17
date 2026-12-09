@@ -12,6 +12,8 @@
     <string name="cd_project_options">Opciones del proyecto</string>
     <string name="cd_project_thumbnail">Miniatura del proyecto</string>
     <string name="cd_promo_banner">Banner de creación de videos musicales profesionales</string>
+    <string name="home_editor_subtitle">EDITOR DE VIDEO</string>
+    <string name="home_description">Crea, edita y sincroniza videos musicales con subtítulos de forma profesional y sencilla.</string>
     <string name="home_service_status_label">Estado del servicio</string>
     <string name="home_connected_to_label">Conectado a:</string>
     <string name="home_cta_create_project">Crear Nuevo Proyecto</string>
@@ -28,7 +30,7 @@
     <string name="home_promo_subtitle">Sincronización vocal • 1080p MP4</string>
     <string name="home_recent_projects_title">Proyectos recientes</string>
     <string name="home_see_all">Ver todos</string>
-    <string name="home_empty_projects_title">Sin proyectos recientes</string>
-    <string name="home_empty_projects_subtitle">Crea tu primer video musical con letras sincronizadas</string>
+    <string name="home_empty_projects_title">Aún no tienes proyectos</string>
+    <string name="home_empty_projects_subtitle">Crea tu primer video y empieza a editar</string>
     <string name="app_created_by">Creado por Axl</string>
 </resources>
