@@ -87,7 +87,8 @@ object AudioTrackExtractor {
         context: Context,
         sourceUri: Uri,
         trimStartMs: Long = 0L,
-        trimEndMs: Long = 0L
+        trimEndMs: Long = 0L,
+        preferWavForClockPrecision: Boolean = false
     ): ExtractedAudioPayload = withContext(Dispatchers.IO) {
         val probe = probeMedia(context, sourceUri)
         val hasTrim = trimStartMs > 0L || (trimEndMs > 0L && probe.durationMs > 0L && trimEndMs < probe.durationMs)
@@ -95,7 +96,29 @@ object AudioTrackExtractor {
             probe.mimeType.equals("audio/mpeg", ignoreCase = true) ||
             probe.mimeType.equals("audio/mp3", ignoreCase = true)
 
-        // Fast path for untrimmed compact MP3 files
+        // Universal reliable path first when caller needs exact linear sample timestamps or track is trimmed/non-MP3
+        val targetDurationMs = computeTargetDuration(probe.durationMs, trimStartMs, trimEndMs)
+        // Pick sample rate dynamically so WAV stays compact (< 9 MB even for long tracks) while preserving vocal clarity (up to 4–8 kHz)
+        val targetSampleRate = when {
+            targetDurationMs <= 210_000L -> 16_000 // <= 3.5 min -> ~32 KB/s (~6.7 MB max)
+            targetDurationMs <= 360_000L -> 12_000 // <= 6 min -> ~24 KB/s (~8.6 MB max)
+            else -> 8_000                          // > 6 min -> ~16 KB/s
+        }
+
+        if (!isMp3 || hasTrim || (preferWavForClockPrecision && targetDurationMs <= 120_000L)) {
+            val wavResult = decodeToMonoWav(
+                context = context,
+                sourceUri = sourceUri,
+                trimStartMs = trimStartMs,
+                trimEndMs = trimEndMs,
+                targetSampleRate = targetSampleRate
+            )
+            if (wavResult != null && wavResult.bytes.size > 44) {
+                return@withContext wavResult
+            }
+        }
+
+        // Fast fallback for untrimmed compact MP3 files (or if codec could not decode MP3 locally)
         if (isMp3 && !hasTrim) {
             val rawBytes = readUriBytes(context, sourceUri)
             if (rawBytes != null && rawBytes.isNotEmpty() && rawBytes.size <= MAX_DIRECT_MP3_BYTES) {
@@ -107,25 +130,15 @@ object AudioTrackExtractor {
             }
         }
 
-        // Universal reliable path: decode any audio/video track into compact mono 16-bit WAV ("audio/wav")
-        val targetDurationMs = computeTargetDuration(probe.durationMs, trimStartMs, trimEndMs)
-        // Pick sample rate dynamically so WAV stays compact (< 9 MB even for long tracks) while preserving vocal clarity (up to 4–8 kHz)
-        val targetSampleRate = when {
-            targetDurationMs <= 210_000L -> 16_000 // <= 3.5 min -> ~32 KB/s (~6.7 MB max)
-            targetDurationMs <= 360_000L -> 12_000 // <= 6 min -> ~24 KB/s (~8.6 MB max)
-            else -> 8_000                          // > 6 min -> ~16 KB/s
-        }
-
-        val wavResult = decodeToMonoWav(
+        val fallbackWav = decodeToMonoWav(
             context = context,
             sourceUri = sourceUri,
             trimStartMs = trimStartMs,
             trimEndMs = trimEndMs,
             targetSampleRate = targetSampleRate
         )
-
-        if (wavResult != null && wavResult.bytes.size > 44) {
-            return@withContext wavResult
+        if (fallbackWav != null && fallbackWav.bytes.size > 44) {
+            return@withContext fallbackWav
         }
 
         throw IllegalStateException(
@@ -206,11 +219,14 @@ object AudioTrackExtractor {
             var resamplePhase = 0.0
             val timeoutUs = 10_000L
             val sampleOutBuf = ByteBuffer.allocate(2).order(ByteOrder.LITTLE_ENDIAN)
+            var idlePolls = 0
 
-            while (!sawOutputEos) {
+            while (!sawOutputEos && idlePolls < 1_500) {
+                var madeProgress = false
                 if (!sawInputEos) {
                     val inIdx = codec.dequeueInputBuffer(timeoutUs)
                     if (inIdx >= 0) {
+                        madeProgress = true
                         val inBuf = codec.getInputBuffer(inIdx)!!
                         val sampleSize = extractor.readSampleData(inBuf, 0)
                         val sampleTimeUs = extractor.sampleTime
@@ -227,6 +243,7 @@ object AudioTrackExtractor {
                 val outIdx = codec.dequeueOutputBuffer(bufferInfo, timeoutUs)
                 when {
                     outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        madeProgress = true
                         val outFmt = codec.outputFormat
                         if (outFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
                             srcSampleRate = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
@@ -236,6 +253,7 @@ object AudioTrackExtractor {
                         }
                     }
                     outIdx >= 0 -> {
+                        madeProgress = true
                         val outBuf = codec.getOutputBuffer(outIdx)
                         val ptsUs = bufferInfo.presentationTimeUs
                         if (outBuf != null && bufferInfo.size > 0 && pcmOut.size() < maxPcmBytes) {
@@ -273,6 +291,7 @@ object AudioTrackExtractor {
                         }
                     }
                 }
+                idlePolls = if (madeProgress) 0 else idlePolls + 1
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error decoding audio to WAV", e)

@@ -49,28 +49,22 @@ class OfflineModelRepository(
         get() = File(context.filesDir, "offline_models").apply { if (!exists()) mkdirs() }
 
     private val catalog: List<OfflineModelPack> = listOf(
-        OfflineModelPack(
+        createLocalDspPack(
             id = MODEL_ID_VAD_ACOUSTIC,
             name = "NEXA Vocal VAD v1",
             subtitle = "Motor acústico local de voz cantada (DSP)",
             description = "Analiza la energía espectral vocal (300Hz–3400Hz) y detecta inicios de frases cantadas 100% sin Internet directamente en el dispositivo.",
             version = "1.0.0",
-            expectedSizeBytes = 245_760L,
-            downloadUrl = null,
             localFileName = "nexa_vad_vocal_v1.json",
-            kind = OfflineModelKind.LOCAL_DSP_PROFILE,
             capabilities = listOf("Detección vocal VAD offline", "Segmentación por frases", "Sin consumo de datos")
         ),
-        OfflineModelPack(
+        createLocalDspPack(
             id = MODEL_ID_PHONETIC_ES_EN,
             name = "Perfil Fonético ES/EN",
             subtitle = "Pesos silábicos y cadencia vocal",
             description = "Mejora la precisión de tiempos palabra por palabra en español e inglés al ponderar sílabas tónicas, diptongos y pausas de respiración.",
             version = "1.2.0",
-            expectedSizeBytes = 327_680L,
-            downloadUrl = null,
             localFileName = "nexa_phonetic_es_en_v1.json",
-            kind = OfflineModelKind.LOCAL_DSP_PROFILE,
             capabilities = listOf("Silabeo Español/Inglés", "Mejora alineación offline", "Pausas por puntuación")
         )
     )
@@ -206,30 +200,21 @@ class OfflineModelRepository(
             ?.sumOf { it.length() } ?: 0L
     }
 
-    private suspend fun installLocalProfile(
+    private fun installLocalProfile(
         pack: OfflineModelPack,
         tempFile: File,
         targetFile: File
     ) {
-        val profileContent = buildLocalProfilePayload(pack)
+        val profileContent = buildLocalProfilePayload(pack.id, pack.version)
         val bytes = profileContent.toByteArray(Charsets.UTF_8)
         val total = bytes.size.toLong()
-        val chunkSize = 16_384
-        var written = 0L
 
         FileOutputStream(tempFile).use { output ->
-            var offset = 0
-            while (offset < bytes.size) {
-                val len = minOf(chunkSize, bytes.size - offset)
-                output.write(bytes, offset, len)
-                offset += len
-                written += len
-                downloadStates.update {
-                    it + (pack.id to ActiveDownloadState(written, total, null, true))
-                }
-                delay(25L)
-            }
+            output.write(bytes)
             output.flush()
+        }
+        downloadStates.update {
+            it + (pack.id to ActiveDownloadState(total, total, null, true))
         }
 
         if (targetFile.exists()) targetFile.delete()
@@ -287,11 +272,35 @@ class OfflineModelRepository(
         }
     }
 
-    private fun buildLocalProfilePayload(pack: OfflineModelPack): String {
-        val header = """
+    private fun createLocalDspPack(
+        id: String,
+        name: String,
+        subtitle: String,
+        description: String,
+        version: String,
+        localFileName: String,
+        capabilities: List<String>
+    ): OfflineModelPack {
+        val exactBytes = buildLocalProfilePayload(id, version).toByteArray(Charsets.UTF_8).size.toLong()
+        return OfflineModelPack(
+            id = id,
+            name = name,
+            subtitle = subtitle,
+            description = description,
+            version = version,
+            expectedSizeBytes = exactBytes,
+            downloadUrl = null,
+            localFileName = localFileName,
+            kind = OfflineModelKind.LOCAL_DSP_PROFILE,
+            capabilities = capabilities
+        )
+    }
+
+    private fun buildLocalProfilePayload(id: String, version: String): String {
+        return """
             {
-              "id": "${pack.id}",
-              "version": "${pack.version}",
+              "id": "$id",
+              "version": "$version",
               "vocalBandHz": [300, 3400],
               "frameWindowMs": 20,
               "minSilenceGapMs": 260,
@@ -301,7 +310,6 @@ class OfflineModelRepository(
               "punctuationPauseMs": {",":160,";":220,".":300,"!":280,"?":280}
             }
         """.trimIndent()
-        return header
     }
 
     companion object {

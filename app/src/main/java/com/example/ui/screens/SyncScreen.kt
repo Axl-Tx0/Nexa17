@@ -406,55 +406,6 @@ fun SyncScreen(
                 }
             }
 
-            if (project.hasLyricsSyncMismatch) {
-                item {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = NexaWarningAmber.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, NexaWarningAmber.copy(alpha = 0.55f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("sync_desync_warning_banner")
-                    ) {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(14.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(Icons.Default.WarningAmber, contentDescription = null, tint = NexaWarningAmber)
-                                Text(
-                                    text = "La letra editada no coincide con la sincronización",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = NexaPureWhite,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            Text(
-                                text = if (project.canUpdateSyncedTextsKeepingTiming) {
-                                    "Mismo número de versos (${project.phrases.size}): puedes actualizar las frases sin perder sus tiempos."
-                                } else {
-                                    "Toca SINCRONIZAR o Tap-Sync Manual para actualizar la alineación con las ${project.primaryLyricLines.size} líneas nuevas."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = NexaPureWhite.copy(alpha = 0.9f)
-                            )
-                            if (project.canUpdateSyncedTextsKeepingTiming) {
-                                NexaSecondaryButton(
-                                    text = "Actualizar texto conservando tiempos",
-                                    icon = Icons.Default.AutoAwesome,
-                                    onClick = onApplyEditedLyricsKeepingTiming,
-                                    testTagName = "sync_keep_timing_update_button",
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
             // Granularity + Engine Trigger Card
             item {
                 NexaCard(highlighted = true) {

@@ -3,6 +3,8 @@ package com.example.engine.sync
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import com.example.core.GeminiResilience
+import com.example.core.RecoverableAiPayloadException
 import com.example.domain.model.DiagnosticSeverity
 import com.example.domain.model.LyricPhrase
 import com.example.domain.model.SyncDiagnostic
@@ -12,34 +14,26 @@ import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
-import com.google.firebase.ai.type.QuotaExceededException
-import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
-import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withTimeout
-import org.json.JSONObject
+import kotlin.math.abs
 
 private const val TAG = "OnlineAiSyncEngine"
-private const val PRIMARY_SYNC_TIMEOUT_MS = 30_000L
-private const val FALLBACK_SYNC_TIMEOUT_MS = 40_000L
-private const val LONG_SONG_DURATION_THRESHOLD_MS = 115_000L
-private const val LONG_SONG_LINES_THRESHOLD = 28
-private const val CHUNK_STEP_MS = 82_000L
+private const val PRIMARY_SYNC_TIMEOUT_MS = 38_000L
+private const val FALLBACK_SYNC_TIMEOUT_MS = 48_000L
+private const val LONG_SONG_DURATION_THRESHOLD_MS = 65_000L
+private const val LONG_SONG_LINES_THRESHOLD = 18
+private const val CHUNK_STEP_MS = 50_000L
 private const val CHUNK_OVERLAP_MS = 4_000L
-private val TRANSIENT_HTTP_REGEX = Regex("\\b(?:429|503|504)\\b")
-private val NON_TRANSIENT_HTTP_REGEX = Regex("\\b(?:400|401|403)\\b")
+private const val MIN_SUBDIVIDE_HALF_MS = 22_000L
 
 class OnlineAiSyncEngine(private val context: Context) {
 
-    // Compact JSON schema prevents output token truncation on full-length songs.
     private val alignmentSchema = Schema.obj(
         properties = mapOf(
             "phrases" to Schema.array(
@@ -82,7 +76,8 @@ class OnlineAiSyncEngine(private val context: Context) {
         optionalProperties = listOf("issues")
     )
 
-    // Strict bilingual schema: guarantees 'es' and 'ew' are ALWAYS returned and synced to the song
+    // Bilingual schema returns exact paired Spanish text 'es'; word timings for 'es' are computed
+    // deterministically by SyncValidator.alignTranslationWordsToPrimary to halve token overhead.
     private val bilingualAlignmentSchema = Schema.obj(
         properties = mapOf(
             "phrases" to Schema.array(
@@ -104,19 +99,9 @@ class OnlineAiSyncEngine(private val context: Context) {
                                 )
                             )
                         ),
-                        "es" to Schema.string(description = "Exact corresponding Spanish subtitle line synced to this phrase"),
-                        "ew" to Schema.array(
-                            description = "Word-by-word timings for the Spanish subtitle synced inside [s, e]",
-                            items = Schema.obj(
-                                properties = mapOf(
-                                    "t" to Schema.string(description = "Spanish word text"),
-                                    "s" to Schema.integer(description = "Spanish word start ms"),
-                                    "e" to Schema.integer(description = "Spanish word end ms")
-                                )
-                            )
-                        )
+                        "es" to Schema.string(description = "Exact corresponding Spanish subtitle line synced to this phrase")
                     ),
-                    optionalProperties = listOf("idx")
+                    optionalProperties = listOf("idx", "w", "es")
                 )
             ),
             "issues" to Schema.array(
@@ -136,7 +121,6 @@ class OnlineAiSyncEngine(private val context: Context) {
         optionalProperties = listOf("issues")
     )
 
-    // Lazy initialization per Firebase AI Logic contract with explicit thinkingConfig & failover
     private val model by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-4-hydrogen",
@@ -197,72 +181,34 @@ class OnlineAiSyncEngine(private val context: Context) {
         )
     }
 
-    private fun isTransientFailure(t: Throwable): Boolean = when (t) {
-        is TimeoutCancellationException,
-        is RequestTimeoutException,
-        is QuotaExceededException -> true
-        is ServerException -> {
-            val msg = t.message.orEmpty()
-            !NON_TRANSIENT_HTTP_REGEX.containsMatchIn(msg) &&
-                (TRANSIENT_HTTP_REGEX.containsMatchIn(msg) || msg.isBlank())
-        }
-        else -> false
-    }
-
-    private suspend fun collectStreamedJson(targetModel: GenerativeModel, requestContent: Content): String {
-        val sb = StringBuilder()
-        targetModel.generateContentStream(requestContent).collect { chunk ->
-            chunk.text?.let { sb.append(it) }
-        }
-        return sb.toString()
-    }
-
-    private suspend fun generateJsonWithFailover(
+    private suspend fun executeSyncRequest(
         primaryModel: GenerativeModel,
         secondaryModel: GenerativeModel,
         requestContent: Content,
+        primaryLinesList: List<String>,
+        spanishLinesList: List<String>,
+        requireNonEmptyPhrases: Boolean,
         onStatus: (String) -> Unit
-    ): String {
-        val responseText = try {
-            withTimeout(PRIMARY_SYNC_TIMEOUT_MS) {
-                collectStreamedJson(primaryModel, requestContent)
-            }
-        } catch (primaryErr: Exception) {
-            if (primaryErr is CancellationException && primaryErr !is TimeoutCancellationException) {
-                throw primaryErr
-            }
-            if (!isTransientFailure(primaryErr)) {
-                Log.e(TAG, "Online AI alignment failed (non-transient)", primaryErr)
-                throw IllegalStateException(
-                    "Error del servicio de IA online: ${primaryErr.localizedMessage ?: "verifica tu conexión a Internet."}"
+    ): ParsedPayload {
+        return GeminiResilience.executeWithFailover(
+            primaryModel = primaryModel,
+            secondaryModel = secondaryModel,
+            primaryTimeoutMs = PRIMARY_SYNC_TIMEOUT_MS,
+            fallbackTimeoutMs = FALLBACK_SYNC_TIMEOUT_MS,
+            streamCall = { target -> GeminiResilience.collectStream(target, requestContent) },
+            parseAndValidate = { raw ->
+                val parsed = parseStructuredPayload(
+                    jsonString = raw,
+                    primaryLinesList = primaryLinesList,
+                    spanishLinesList = spanishLinesList
                 )
-            }
-            currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary AI model failed transiently; failing over to flash-lite", primaryErr)
-            onStatus("Modelo principal ocupado; cambiando a motor IA rápido...")
-            try {
-                withTimeout(FALLBACK_SYNC_TIMEOUT_MS) {
-                    collectStreamedJson(secondaryModel, requestContent)
+                if (requireNonEmptyPhrases && parsed.phrases.isEmpty()) {
+                    throw RecoverableAiPayloadException("El modelo devolvió frases vacías; reintentando.")
                 }
-            } catch (fallbackTimeout: TimeoutCancellationException) {
-                Log.e(TAG, "Fallback AI alignment timed out", fallbackTimeout)
-                throw IllegalStateException(
-                    "La sincronización online superó el tiempo límite. Recorta el fragmento o usa el motor acústico Offline VAD."
-                )
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (fallbackErr: Exception) {
-                Log.e(TAG, "Fallback AI alignment failed", fallbackErr)
-                throw IllegalStateException(
-                    "Error del servicio de IA online: ${fallbackErr.localizedMessage ?: "verifica tu conexión a Internet."}"
-                )
-            }
-        }
-
-        if (responseText.isBlank()) {
-            throw IllegalStateException("El motor de IA devolvió una respuesta vacía. Reintenta o usa VAD Offline.")
-        }
-        return responseText
+                parsed
+            },
+            onFailoverNotice = { notice -> onStatus(notice) }
+        )
     }
 
     suspend fun alignLyricsWithAudio(
@@ -294,7 +240,7 @@ class OnlineAiSyncEngine(private val context: Context) {
         }
         val effectiveDurationMs = (effectiveEndMs - effectiveStartMs).coerceAtLeast(0L)
 
-        // Chunked alignment path prevents 8192-token truncation & timeouts on long 4–6+ minute tracks
+        // Chunked alignment path keeps each request crisp (<1.7 MB audio, <=16 lines), avoiding timeouts/truncation
         if (effectiveDurationMs > LONG_SONG_DURATION_THRESHOLD_MS ||
             (effectiveDurationMs > 0L && primaryLinesList.size > LONG_SONG_LINES_THRESHOLD)
         ) {
@@ -311,17 +257,18 @@ class OnlineAiSyncEngine(private val context: Context) {
             )
         }
 
-        onStatus("Preparando pista de audio (normalizando a WAV/MP3)...")
+        onStatus("Preparando audio de alta precisión (WAV 16 kHz)...")
         val payload = AudioTrackExtractor.extractAudioForCloud(
             context = context,
             sourceUri = audioUri,
             trimStartMs = trimStartMs,
-            trimEndMs = trimEndMs
+            trimEndMs = trimEndMs,
+            preferWavForClockPrecision = true
         )
 
         onStatus(
             if (isBilingual) {
-                "Sincronizando inglés y subtítulos en español con IA (${payload.bytes.size / 1024} KB)..."
+                "Sincronizando voz y subtítulos en español con IA (${payload.bytes.size / 1024} KB)..."
             } else {
                 "Analizando voz cantada con IA (${payload.bytes.size / 1024} KB)..."
             }
@@ -343,15 +290,17 @@ class OnlineAiSyncEngine(private val context: Context) {
             text(prompt)
         }
 
-        val responseText = generateJsonWithFailover(
+        val parsed = executeSyncRequest(
             primaryModel = primaryModel,
             secondaryModel = secondaryModel,
             requestContent = requestContent,
+            primaryLinesList = primaryLinesList,
+            spanishLinesList = spanishLinesList,
+            requireNonEmptyPhrases = primaryLinesList.isNotEmpty(),
             onStatus = onStatus
         )
 
-        onStatus("Validando tiempos y detectando posibles errores...")
-        val parsed = parseStructuredPayload(responseText)
+        onStatus("Validando tiempos y generando palabras sincronizadas...")
         return SyncValidator.validateAndClean(
             rawPhrases = parsed.phrases.map { it.phrase },
             rawLyrics = rawLyrics,
@@ -386,12 +335,17 @@ class OnlineAiSyncEngine(private val context: Context) {
         val extraDiagnostics = mutableListOf<SyncDiagnostic>()
         var lastMatchedLineOneBased = 0
 
-        windows.forEachIndexed { chunkIdx, (winStart, winEnd) ->
+        suspend fun processWindow(
+            winStart: Long,
+            winEnd: Long,
+            label: String,
+            allowSubdivide: Boolean
+        ) {
             currentCoroutineContext().ensureActive()
             val relStart = winStart - effectiveStartMs
             val relEnd = winEnd - effectiveStartMs
             onStatus(
-                "Sincronizando bloque ${chunkIdx + 1}/${windows.size} (${SyncValidator.formatMs(relStart)}–${SyncValidator.formatMs(relEnd)})..."
+                "Sincronizando bloque $label (${SyncValidator.formatMs(relStart)}–${SyncValidator.formatMs(relEnd)})..."
             )
             val chunkPayload = AudioTrackExtractor.extractAudioChunkWav(
                 context = context,
@@ -399,11 +353,15 @@ class OnlineAiSyncEngine(private val context: Context) {
                 chunkStartMs = winStart,
                 chunkEndMs = winEnd,
                 targetSampleRate = 16_000
-            ) ?: return@forEachIndexed
+            )
+            if (chunkPayload == null) {
+                if (winEnd - winStart < 2_500L && accepted.isNotEmpty()) return
+                throw IllegalStateException("No se pudo extraer el audio del segmento ${SyncValidator.formatMs(relStart)}–${SyncValidator.formatMs(relEnd)}.")
+            }
 
             val chunkDurationMs = chunkPayload.durationMs.coerceAtLeast(winEnd - winStart)
             val prompt = buildChunkPrompt(
-                chunkIdx = chunkIdx,
+                label = label,
                 totalChunks = windows.size,
                 chunkDurationMs = chunkDurationMs,
                 chunkGlobalStartMs = relStart,
@@ -420,27 +378,43 @@ class OnlineAiSyncEngine(private val context: Context) {
                 text(prompt)
             }
 
-            val jsonText = generateJsonWithFailover(
-                primaryModel = primaryModel,
-                secondaryModel = secondaryModel,
-                requestContent = requestContent,
-                onStatus = onStatus
-            )
-            val parsed = parseStructuredPayload(jsonText)
-            extraDiagnostics.addAll(parsed.diagnostics)
+            val parsed = try {
+                executeSyncRequest(
+                    primaryModel = primaryModel,
+                    secondaryModel = secondaryModel,
+                    requestContent = requestContent,
+                    primaryLinesList = primaryLinesList,
+                    spanishLinesList = spanishLinesList,
+                    requireNonEmptyPhrases = false,
+                    onStatus = onStatus
+                )
+            } catch (chunkErr: Exception) {
+                val span = winEnd - winStart
+                if (allowSubdivide && span >= MIN_SUBDIVIDE_HALF_MS * 2L && GeminiResilience.isTransientAiFailure(chunkErr)) {
+                    Log.w(TAG, "Chunk $label failed after failover; subdividing into two halves", chunkErr)
+                    val mid = winStart + span / 2L
+                    val firstEnd = (mid + 2_000L).coerceAtMost(winEnd)
+                    val secondStart = (mid - 2_000L).coerceAtLeast(winStart)
+                    processWindow(winStart, firstEnd, "${label}a", allowSubdivide = false)
+                    processWindow(secondStart, winEnd, "${label}b", allowSubdivide = false)
+                    return
+                }
+                throw chunkErr
+            }
 
+            extraDiagnostics.addAll(parsed.diagnostics)
             val chunkCenterLocal = chunkDurationMs / 2L
             parsed.phrases.forEach { indexed ->
                 val localPhrase = indexed.phrase
                 val localMid = (localPhrase.startMs + localPhrase.endMs) / 2L
-                val centerDist = kotlin.math.abs(localMid - chunkCenterLocal)
+                val centerDist = abs(localMid - chunkCenterLocal)
                 val shifted = shiftPhraseByOffset(localPhrase, relStart, totalSpanMs)
 
                 val existingIdx = accepted.indexOfFirst { existing ->
                     val sameLineIdx = indexed.lineIdx != null && existing.lineIdx == indexed.lineIdx &&
-                        kotlin.math.abs(existing.phrase.startMs - shifted.startMs) < 12_000L
+                        abs(existing.phrase.startMs - shifted.startMs) < 12_000L
                     val sameTextNear = existing.phrase.text.equals(shifted.text, ignoreCase = true) &&
-                        kotlin.math.abs(existing.phrase.startMs - shifted.startMs) < 5_500L
+                        abs(existing.phrase.startMs - shifted.startMs) < 5_500L
                     sameLineIdx || sameTextNear
                 }
 
@@ -461,8 +435,17 @@ class OnlineAiSyncEngine(private val context: Context) {
             }
         }
 
+        windows.forEachIndexed { chunkIdx, (winStart, winEnd) ->
+            processWindow(
+                winStart = winStart,
+                winEnd = winEnd,
+                label = "${chunkIdx + 1}/${windows.size}",
+                allowSubdivide = true
+            )
+        }
+
         if (accepted.isEmpty()) {
-            throw IllegalStateException("El motor de IA no detectó líneas cantadas en los bloques del audio. Reintenta o usa VAD Offline.")
+            throw IllegalStateException("El motor de IA no detectó líneas cantadas claras en el audio. Prueba recorte o VAD Offline.")
         }
 
         extraDiagnostics.add(
@@ -470,7 +453,7 @@ class OnlineAiSyncEngine(private val context: Context) {
             SyncDiagnostic(
                 severity = DiagnosticSeverity.INFO,
                 title = "Sincronización por bloques completada (${windows.size} segmentos)",
-                detail = "Canción larga procesada en ${windows.size} tramos de audio de alta claridad (16 kHz) sin recorte de letra."
+                detail = "Audio procesado en ${windows.size} tramos de alta claridad (16 kHz) con validación automática."
             )
         )
 
@@ -489,7 +472,7 @@ class OnlineAiSyncEngine(private val context: Context) {
         var cursor = startMs
         while (cursor < endMs) {
             val remaining = endMs - cursor
-            if (remaining <= CHUNK_STEP_MS + 14_000L) {
+            if (remaining <= CHUNK_STEP_MS + 12_000L) {
                 windows.add(cursor to endMs)
                 break
             }
@@ -533,17 +516,17 @@ class OnlineAiSyncEngine(private val context: Context) {
         appendLine("Reglas:")
         appendLine("1. Detecta intros instrumentales, silencios y pausas reales; NO repartas líneas uniformemente.")
         appendLine("2. Usa milisegundos enteros ordenados dentro de [0, $maxMs] con respecto al inicio (0 ms) del audio adjunto.")
-        appendLine("3. Conserva el texto exacto de cada frase y palabra proporcionada (sin incluir los números de línea) e incluye 'idx' con su número de línea 1..${primaryLinesList.size}.")
+        appendLine("3. Conserva el texto exacto de cada frase y palabra (sin números de línea) e incluye 'idx' con su número 1..${primaryLinesList.size}.")
         if (granularity == SyncGranularity.WORD_BY_WORD) {
-            appendLine("4. Incluye el arreglo 'w' con inicio 's' y fin 'e' en ms para cada palabra de cada frase.")
+            appendLine("4. Incluye el arreglo 'w' con inicio 's' y fin 'e' en ms para cada palabra.")
         } else {
-            appendLine("4. Prioriza máxima precisión en 's' y 'e' de cada frase e incluye 'w' para sus palabras.")
+            appendLine("4. Prioriza máxima precisión en 's' y 'e' de cada frase; si puedes, incluye 'w' para sus palabras.")
         }
         if (isBilingual) {
-            appendLine("5. OBLIGATORIO BILINGÜE: Para CADA frase debes completar 'es' con su línea exacta de SUBTÍTULOS EN ESPAÑOL (emparejada por significado con la frase cantada) y 'ew' con el inicio 's' y fin 'e' en ms de CADA palabra en español dentro del intervalo [s, e] de esa frase para que los subtítulos en español avancen en perfecta sincronía con la voz y con la letra en inglés.")
-            appendLine("6. Si hay baja claridad vocal, desfase o diferente cantidad de líneas entre idiomas, reduce 'c' (<0.65) e indícalo en 'issues' en español.")
+            appendLine("5. BILINGÜE: Completa 'es' con su línea exacta correspondiente de SUBTÍTULOS EN ESPAÑOL.")
+            appendLine("6. Si hay baja claridad vocal o diferente número de líneas, reduce 'c' (<0.65) e indícalo en 'issues'.")
         } else {
-            appendLine("5. Si hay baja claridad vocal o versos ausentes, reduce 'c' (<0.65) e indícalo en 'issues' en español.")
+            appendLine("5. Si hay baja claridad vocal o versos ausentes, reduce 'c' (<0.65) e indícalo en 'issues'.")
         }
         appendLine()
         appendLine("LETRA PRINCIPAL (${primaryLinesList.size} líneas):")
@@ -556,7 +539,7 @@ class OnlineAiSyncEngine(private val context: Context) {
     }
 
     private fun buildChunkPrompt(
-        chunkIdx: Int,
+        label: String,
         totalChunks: Int,
         chunkDurationMs: Long,
         chunkGlobalStartMs: Long,
@@ -567,24 +550,24 @@ class OnlineAiSyncEngine(private val context: Context) {
         primaryLinesList: List<String>,
         spanishLinesList: List<String>
     ): String = buildString {
-        appendLine("Este audio es el bloque ${chunkIdx + 1} de $totalChunks (fragmento desde ${SyncValidator.formatMs(chunkGlobalStartMs)} hasta ${SyncValidator.formatMs(chunkGlobalEndMs)}, duración local de este archivo: $chunkDurationMs ms).")
+        appendLine("Audio bloque $label (total $totalChunks bloques, tramo ${SyncValidator.formatMs(chunkGlobalStartMs)}–${SyncValidator.formatMs(chunkGlobalEndMs)}, duración local: $chunkDurationMs ms).")
         appendLine("Reglas ESTRICTAS:")
-        appendLine("1. Devuelve ÚNICAMENTE las líneas que realmente se cantan dentro de este fragmento de audio.")
+        appendLine("1. Devuelve ÚNICAMENTE las líneas que suenan dentro de este fragmento de audio.")
         appendLine("2. Si este fragmento es puramente instrumental, devuelve phrases=[].")
-        appendLine("3. Todos los milisegundos ('s' y 'e') deben estar dentro de [0, $chunkDurationMs] medidos desde el inicio (0 ms) de ESTE fragmento de audio.")
-        appendLine("4. Para cada frase devuelta, indica obligatoriamente 'idx' (su número de línea 1..${primaryLinesList.size}) y el texto exacto 't' sin el número.")
+        appendLine("3. Todos los milisegundos ('s' y 'e') deben estar dentro de [0, $chunkDurationMs] desde el inicio (0 ms) de ESTE audio.")
+        appendLine("4. Para cada frase devuelta, incluye 'idx' (1..${primaryLinesList.size}) y el texto exacto 't' sin número.")
         if (alreadyAlignedUpTo > 0) {
-            appendLine("5. Los bloques anteriores ya alinearon hasta la línea #$alreadyAlignedUpTo; continúa normalmente con las líneas cantadas aquí (o repeticiones de coro si suenan en este bloque).")
+            appendLine("5. Bloques anteriores llegaron hasta la línea #$alreadyAlignedUpTo; continúa con las líneas cantadas aquí (o repeticiones de coro que suenen aquí).")
         } else {
-            appendLine("5. Detecta intros instrumentales y pausas reales; no fuerces líneas si no suenan en este bloque.")
+            appendLine("5. Respeta intros instrumentales y silencios; no fuerces líneas si no suenan en este bloque.")
         }
         if (granularity == SyncGranularity.WORD_BY_WORD) {
             appendLine("6. Incluye 'w' con inicio 's' y fin 'e' en ms para cada palabra.")
         } else {
-            appendLine("6. Prioriza precisión en 's' y 'e' de cada frase e incluye 'w' por palabra.")
+            appendLine("6. Prioriza máxima precisión en 's' y 'e' de cada frase.")
         }
         if (isBilingual) {
-            appendLine("7. BILINGÜE OBLIGATORIO: Completa 'es' con la línea de SUBTÍTULOS EN ESPAÑOL correspondiente y 'ew' con sus palabras dentro de [s, e].")
+            appendLine("7. BILINGÜE: Completa 'es' con la línea de SUBTÍTULOS EN ESPAÑOL correspondiente.")
         }
         appendLine()
         appendLine("LETRA PRINCIPAL (${primaryLinesList.size} líneas):")
@@ -606,17 +589,28 @@ class OnlineAiSyncEngine(private val context: Context) {
         val diagnostics: List<SyncDiagnostic>
     )
 
-    private fun parseStructuredPayload(jsonString: String): ParsedPayload {
-        val root = JSONObject(jsonString)
+    private fun parseStructuredPayload(
+        jsonString: String,
+        primaryLinesList: List<String>,
+        spanishLinesList: List<String>
+    ): ParsedPayload {
+        val root = SyncJsonRepair.parseOrSalvageSyncJson(jsonString)
         val phrasesArray = root.optJSONArray("phrases")
         val phrases = mutableListOf<IndexedParsedPhrase>()
 
         if (phrasesArray != null) {
             for (i in 0 until phrasesArray.length()) {
-                val pObj = phrasesArray.getJSONObject(i)
+                val pObj = phrasesArray.optJSONObject(i) ?: continue
                 val lineIdx = if (pObj.has("idx")) pObj.optInt("idx", -1).takeIf { it > 0 } else null
-                val text = pObj.optString("t").ifBlank { pObj.optString("text") }.trim()
+                val rawText = pObj.optString("t").ifBlank { pObj.optString("text") }.trim()
+                val canonicalPrimary = if (lineIdx != null && lineIdx in 1..primaryLinesList.size) {
+                    primaryLinesList[lineIdx - 1]
+                } else {
+                    rawText
+                }
+                val text = if (rawText.isBlank()) canonicalPrimary else rawText
                 if (text.isBlank()) continue
+
                 val startMs = if (pObj.has("s")) pObj.optLong("s", 0L) else pObj.optLong("startMs", 0L)
                 val endMs = if (pObj.has("e")) pObj.optLong("e", startMs + 500L) else pObj.optLong("endMs", startMs + 500L)
                 val confidence = (if (pObj.has("c")) pObj.optDouble("c", 0.85) else pObj.optDouble("confidence", 0.85))
@@ -626,7 +620,7 @@ class OnlineAiSyncEngine(private val context: Context) {
                 val words = mutableListOf<WordTiming>()
                 if (wordsArray != null) {
                     for (j in 0 until wordsArray.length()) {
-                        val wObj = wordsArray.getJSONObject(j)
+                        val wObj = wordsArray.optJSONObject(j) ?: continue
                         val wText = wObj.optString("t").ifBlank { wObj.optString("text") }.trim()
                         if (wText.isBlank()) continue
                         val ws = if (wObj.has("s")) wObj.optLong("s", startMs) else wObj.optLong("startMs", startMs)
@@ -642,44 +636,31 @@ class OnlineAiSyncEngine(private val context: Context) {
                     }
                 }
 
-                // If phrase-by-phrase mode omitted words, populate phrase-bounded word tokens weighted by syllables
                 val finalWords = if (words.isNotEmpty()) {
                     words
                 } else {
                     buildWeightedFallbackWords(text, startMs, endMs, confidence)
                 }
 
-                // Parse optional bilingual Spanish translation and its synchronized word timings
-                val esText = pObj.optString("es").trim().ifBlank { null }
-                val ewArray = pObj.optJSONArray("ew")
-                val esWords = mutableListOf<WordTiming>()
-                if (ewArray != null) {
-                    for (j in 0 until ewArray.length()) {
-                        val wObj = ewArray.getJSONObject(j)
-                        val wText = wObj.optString("t").ifBlank { wObj.optString("text") }.trim()
-                        if (wText.isBlank()) continue
-                        val ws = if (wObj.has("s")) wObj.optLong("s", startMs) else wObj.optLong("startMs", startMs)
-                        val we = if (wObj.has("e")) wObj.optLong("e", endMs) else wObj.optLong("endMs", endMs)
-                        esWords.add(
-                            WordTiming(
-                                text = wText,
-                                startMs = ws,
-                                endMs = we,
-                                confidence = confidence
-                            )
-                        )
-                    }
+                val esRaw = pObj.optString("es").trim().ifBlank { null }
+                val esFallback = if (esRaw == null && spanishLinesList.size == primaryLinesList.size &&
+                    lineIdx != null && lineIdx in 1..spanishLinesList.size
+                ) {
+                    spanishLinesList[lineIdx - 1]
+                } else {
+                    esRaw
                 }
-                val finalEsWords = when {
-                    esWords.isNotEmpty() -> esWords
-                    !esText.isNullOrBlank() -> SyncValidator.alignTranslationWordsToPrimary(
-                        translationText = esText,
+
+                val finalEsWords = if (!esFallback.isNullOrBlank()) {
+                    SyncValidator.alignTranslationWordsToPrimary(
+                        translationText = esFallback,
                         primaryWords = finalWords,
                         phraseStartMs = startMs,
                         phraseEndMs = endMs,
                         confidence = confidence
                     )
-                    else -> emptyList()
+                } else {
+                    emptyList()
                 }
 
                 phrases.add(
@@ -691,7 +672,7 @@ class OnlineAiSyncEngine(private val context: Context) {
                             endMs = endMs,
                             words = finalWords,
                             confidence = confidence,
-                            translationText = esText,
+                            translationText = esFallback,
                             translationWords = finalEsWords
                         )
                     )
@@ -703,7 +684,7 @@ class OnlineAiSyncEngine(private val context: Context) {
         val extraDiagnostics = mutableListOf<SyncDiagnostic>()
         if (issuesArray != null) {
             for (i in 0 until issuesArray.length()) {
-                val issueObj = issuesArray.getJSONObject(i)
+                val issueObj = issuesArray.optJSONObject(i) ?: continue
                 val severityStr = issueObj.optString("severity", "INFO")
                 val severity = runCatching { DiagnosticSeverity.valueOf(severityStr) }
                     .getOrDefault(DiagnosticSeverity.INFO)

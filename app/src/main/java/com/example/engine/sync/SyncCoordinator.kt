@@ -85,16 +85,46 @@ class SyncCoordinator(
                 if (!isOnline) {
                     throw IllegalStateException("Se requiere conexión a Internet para la sincronización IA Online.")
                 }
-                val validated = onlineAiSyncEngine.alignLyricsWithAudio(
-                    audioUri = audioUri,
-                    rawLyrics = rawLyrics,
-                    spanishLyrics = spanishLyrics,
-                    granularity = granularity,
-                    trimStartMs = trimStartMs,
-                    trimEndMs = trimEndMs,
-                    onStatus = onStatus
-                )
-                SyncExecutionResult(validated, SyncEngineType.ONLINE_AI_CLOUD)
+                try {
+                    val validated = onlineAiSyncEngine.alignLyricsWithAudio(
+                        audioUri = audioUri,
+                        rawLyrics = rawLyrics,
+                        spanishLyrics = spanishLyrics,
+                        granularity = granularity,
+                        trimStartMs = trimStartMs,
+                        trimEndMs = trimEndMs,
+                        onStatus = onStatus
+                    )
+                    SyncExecutionResult(validated, SyncEngineType.ONLINE_AI_CLOUD)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (onlineErr: Exception) {
+                    val canFallbackToVad = forceEngine == null &&
+                        settings.syncPreference == SyncPreference.AUTO &&
+                        hasOfflineVad
+                    if (!canFallbackToVad) throw onlineErr
+
+                    onStatus("IA online saturada; completando sincronización con motor acústico local...")
+                    val offlineValidated = offlineVocalAligner.alignOffline(
+                        audioUri = audioUri,
+                        rawLyrics = rawLyrics,
+                        usePhoneticWeights = hasPhoneticPack,
+                        trimStartMs = trimStartMs,
+                        trimEndMs = trimEndMs,
+                        onStatus = onStatus
+                    )
+                    val note = com.example.domain.model.SyncDiagnostic(
+                        severity = com.example.domain.model.DiagnosticSeverity.WARNING,
+                        title = "Respaldo acústico local aplicado",
+                        detail = "El servidor de IA online tardó o estuvo ocupado; NEXA17 sincronizó el audio localmente para que no pierdas el progreso."
+                    )
+                    SyncExecutionResult(
+                        output = offlineValidated.copy(
+                            diagnostics = listOf(note) + offlineValidated.diagnostics
+                        ),
+                        engineUsed = SyncEngineType.OFFLINE_ACOUSTIC_VAD
+                    )
+                }
             }
             SyncEngineType.OFFLINE_ACOUSTIC_VAD -> {
                 if (!hasOfflineVad) {

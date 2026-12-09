@@ -11,7 +11,9 @@ import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.core.AppUpdateChecker
 import com.example.core.AppUpdateState
+import com.example.core.GeminiResilience
 import com.example.core.NetworkMonitor
+import com.example.core.RecoverableAiPayloadException
 import com.example.data.local.NexaDatabase
 import com.example.data.local.SettingsDataStore
 import com.example.data.repository.OfflineModelRepository
@@ -35,16 +37,18 @@ import com.example.engine.render.GallerySaver
 import com.example.engine.render.VideoExportManager
 import com.example.engine.sync.AudioTrackExtractor
 import com.example.engine.sync.AudioWaveformExtractor
+import com.example.engine.sync.OnlineLyricCandidate
+import com.example.engine.sync.OnlineLyricsFinder
 import com.example.engine.sync.SubtitleFileCodec
 import com.example.engine.sync.SyncCoordinator
 import com.example.engine.sync.SyncValidator
+import com.example.engine.sync.TranscriptStitcher
+import com.example.engine.sync.TranslationJsonCodec
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
-import com.google.firebase.ai.type.QuotaExceededException
-import com.google.firebase.ai.type.RequestTimeoutException
-import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
@@ -52,9 +56,6 @@ import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -63,11 +64,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.io.FileOutputStream
 
 private const val TAG = "NexaAppViewModel"
+private val LRC_TAG_STRIP_REGEX = Regex("\\[\\d{1,2}:\\d{2}(?:[.:]\\d{1,3})?]")
 
 sealed interface SyncUiState {
     data object Idle : SyncUiState
@@ -78,6 +79,13 @@ sealed interface SyncUiState {
         val wordCount: Int
     ) : SyncUiState
     data class Error(val message: String) : SyncUiState
+}
+
+sealed interface LyricsSearchUiState {
+    data object Idle : LyricsSearchUiState
+    data object Searching : LyricsSearchUiState
+    data class Results(val query: String, val items: List<OnlineLyricCandidate>) : LyricsSearchUiState
+    data class Error(val message: String) : LyricsSearchUiState
 }
 
 private val WHITESPACE_REGEX = Regex("\\s+")
@@ -149,6 +157,15 @@ class NexaAppViewModel(
 
     private val _isTranscribingAudio = MutableStateFlow(false)
     val isTranscribingAudio: StateFlow<Boolean> = _isTranscribingAudio.asStateFlow()
+
+    private val _transcriptionStatus = MutableStateFlow<String?>(null)
+    val transcriptionStatus: StateFlow<String?> = _transcriptionStatus.asStateFlow()
+
+    private val _translationStatus = MutableStateFlow<String?>(null)
+    val translationStatus: StateFlow<String?> = _translationStatus.asStateFlow()
+
+    private val _lyricsSearchState = MutableStateFlow<LyricsSearchUiState>(LyricsSearchUiState.Idle)
+    val lyricsSearchState: StateFlow<LyricsSearchUiState> = _lyricsSearchState.asStateFlow()
 
     private val waveformCache = LinkedHashMap<String, List<Float>>()
     private val locallyDeletedProjectIds = mutableSetOf<String>()
@@ -594,6 +611,20 @@ class NexaAppViewModel(
     private val _isTranslating = MutableStateFlow(false)
     val isTranslating: StateFlow<Boolean> = _isTranslating.asStateFlow()
 
+    private val translationSchema = Schema.obj(
+        properties = mapOf(
+            "lines" to Schema.array(
+                description = "Exact 1-to-1 ordered Spanish translations matching each input line",
+                items = Schema.obj(
+                    properties = mapOf(
+                        "i" to Schema.integer(description = "1-based line number from input"),
+                        "es" to Schema.string(description = "Natural Spanish translation of the line")
+                    )
+                )
+            )
+        )
+    )
+
     private val translationModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-4-hydrogen",
@@ -601,7 +632,8 @@ class NexaAppViewModel(
                 thinkingConfig = thinkingConfig {
                     thinkingLevel = ThinkingLevel.LOW
                 }
-                maxOutputTokens = 4096
+                temperature = 0.15f
+                maxOutputTokens = 8192
             }
         )
     }
@@ -613,7 +645,38 @@ class NexaAppViewModel(
                 thinkingConfig = thinkingConfig {
                     thinkingLevel = ThinkingLevel.MINIMAL
                 }
-                maxOutputTokens = 4096
+                temperature = 0.15f
+                maxOutputTokens = 8192
+            }
+        )
+    }
+
+    private val translationJsonModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = translationSchema
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.LOW
+                }
+                temperature = 0.15f
+                maxOutputTokens = 8192
+            }
+        )
+    }
+
+    private val translationJsonFallbackModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = translationSchema
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.MINIMAL
+                }
+                temperature = 0.15f
+                maxOutputTokens = 8192
             }
         )
     }
@@ -750,6 +813,51 @@ class NexaAppViewModel(
         showMessage("Texto actualizado en ${validated.phrases.size} frases conservando tus tiempos.")
     }
 
+    fun searchOnlineLyrics(query: String) {
+        if (!networkMonitor.isCurrentlyOnline()) {
+            _lyricsSearchState.value = LyricsSearchUiState.Error(
+                "Se requiere conexión a Internet para buscar letras online."
+            )
+            return
+        }
+        val cleanQuery = query.trim()
+        if (cleanQuery.isBlank()) {
+            _lyricsSearchState.value = LyricsSearchUiState.Error(
+                "Escribe el nombre de la canción o artista."
+            )
+            return
+        }
+        viewModelScope.launch {
+            _lyricsSearchState.value = LyricsSearchUiState.Searching
+            val durationMs = _activeProject.value?.effectiveDurationMs ?: 0L
+            OnlineLyricsFinder.searchLyrics(cleanQuery, preferredDurationMs = durationMs)
+                .onSuccess { results ->
+                    _lyricsSearchState.value = LyricsSearchUiState.Results(cleanQuery, results)
+                }
+                .onFailure { err ->
+                    _lyricsSearchState.value = LyricsSearchUiState.Error(
+                        err.localizedMessage ?: "No se pudo consultar el catálogo de letras."
+                    )
+                }
+        }
+    }
+
+    fun applyOnlineLyricCandidate(candidate: OnlineLyricCandidate, importSyncedTiming: Boolean) {
+        val synced = candidate.syncedLyrics
+        if (importSyncedTiming && !synced.isNullOrBlank()) {
+            importLyricsFileContent(synced)
+        } else {
+            val cleanPlain = candidate.displayLyricsForPreview
+            updateRawLyrics(cleanPlain)
+            showMessage("Letra cargada: ${candidate.trackName} — ${candidate.artistName}.")
+        }
+        _lyricsSearchState.value = LyricsSearchUiState.Idle
+    }
+
+    fun clearLyricsSearchState() {
+        _lyricsSearchState.value = LyricsSearchUiState.Idle
+    }
+
     fun transcribeAudioLyricsWithAi() {
         val project = _activeProject.value ?: return
         val audioUriStr = project.effectiveAudioUri
@@ -765,30 +873,73 @@ class NexaAppViewModel(
 
         viewModelScope.launch {
             _isTranscribingAudio.value = true
+            _transcriptionStatus.value = "Analizando audio para extraer la letra..."
             try {
+                val uri = Uri.parse(audioUriStr)
+                val probe = AudioTrackExtractor.probeMedia(appContext, uri)
                 val trimStart = if (project.isTrimmed) project.resolvedTrimStartMs else 0L
-                val trimEnd = if (project.isTrimmed) project.resolvedTrimEndMs else 0L
-                val payload = AudioTrackExtractor.extractAudioForCloud(
-                    context = appContext,
-                    sourceUri = Uri.parse(audioUriStr),
-                    trimStartMs = trimStart,
-                    trimEndMs = trimEnd
-                )
-                val transcribeContent = content {
-                    inlineData(payload.bytes, payload.mimeType)
-                    text(
-                        "Transcribe únicamente la letra cantada o hablada de este audio, en su idioma original.\n" +
-                            "Reglas estrictas:\n" +
-                            "- Escribe UNA frase o verso por línea.\n" +
-                            "- NO agregues marcas de tiempo [00:00], numeración, títulos, notas ni explicaciones.\n" +
-                            "- Respeta saltos de línea naturales según el ritmo de la canción."
+                val trimEnd = if (project.isTrimmed && project.resolvedTrimEndMs > trimStart) {
+                    project.resolvedTrimEndMs
+                } else {
+                    probe.durationMs
+                }
+                val spanMs = (trimEnd - trimStart).coerceAtLeast(0L)
+
+                val transcript = if (spanMs > 95_000L) {
+                    val windows = buildTranscriptionWindows(trimStart, trimEnd)
+                    val chunkTranscripts = mutableListOf<String>()
+                    windows.forEachIndexed { idx, (winStart, winEnd) ->
+                        _transcriptionStatus.value = "Extrayendo letra (tramo ${idx + 1}/${windows.size})..."
+                        val chunkPayload = AudioTrackExtractor.extractAudioChunkWav(
+                            context = appContext,
+                            sourceUri = uri,
+                            chunkStartMs = winStart,
+                            chunkEndMs = winEnd,
+                            targetSampleRate = 16_000
+                        ) ?: return@forEachIndexed
+                        val chunkPrompt = buildTranscriptionPrompt(isChunk = true)
+                        val chunkContent = content {
+                            inlineData(chunkPayload.bytes, chunkPayload.mimeType)
+                            text(chunkPrompt)
+                        }
+                        val chunkText = GeminiResilience.executeWithFailover(
+                            primaryModel = translationModel,
+                            secondaryModel = translationFallbackModel,
+                            primaryTimeoutMs = 35_000L,
+                            fallbackTimeoutMs = 45_000L,
+                            streamCall = { model -> GeminiResilience.collectStream(model, chunkContent) },
+                            parseAndValidate = { raw -> cleanTranscriptBlock(raw) },
+                            onFailoverNotice = { notice -> _transcriptionStatus.value = notice }
+                        )
+                        if (chunkText.isNotBlank()) {
+                            chunkTranscripts.add(chunkText)
+                        }
+                    }
+                    TranscriptStitcher.stitchChunkTranscripts(chunkTranscripts)
+                } else {
+                    _transcriptionStatus.value = "Extrayendo voz cantada y letra con IA..."
+                    val payload = AudioTrackExtractor.extractAudioForCloud(
+                        context = appContext,
+                        sourceUri = uri,
+                        trimStartMs = trimStart,
+                        trimEndMs = if (project.isTrimmed) trimEnd else 0L,
+                        preferWavForClockPrecision = false
+                    )
+                    val transcribeContent = content {
+                        inlineData(payload.bytes, payload.mimeType)
+                        text(buildTranscriptionPrompt(isChunk = false))
+                    }
+                    GeminiResilience.executeWithFailover(
+                        primaryModel = translationModel,
+                        secondaryModel = translationFallbackModel,
+                        primaryTimeoutMs = 35_000L,
+                        fallbackTimeoutMs = 45_000L,
+                        streamCall = { model -> GeminiResilience.collectStream(model, transcribeContent) },
+                        parseAndValidate = { raw -> cleanTranscriptBlock(raw) },
+                        onFailoverNotice = { notice -> _transcriptionStatus.value = notice }
                     )
                 }
-                val transcript = streamMultimodalWithFailover(transcribeContent)
-                    .lines()
-                    .map { it.trim() }
-                    .filter { it.isNotBlank() }
-                    .joinToString("\n")
+
                 if (transcript.isBlank()) {
                     showMessage("No se detectó voz cantada o hablada clara en el audio.")
                 } else {
@@ -803,38 +954,49 @@ class NexaAppViewModel(
                 showMessage("Error al transcribir audio: ${e.localizedMessage ?: "verifica tu conexión."}")
             } finally {
                 _isTranscribingAudio.value = false
+                _transcriptionStatus.value = null
             }
         }
     }
 
-    private suspend fun streamMultimodalWithFailover(promptContent: Content): String {
-        suspend fun streamFrom(model: GenerativeModel, timeoutMs: Long): String {
-            return withTimeout(timeoutMs) {
-                val sb = StringBuilder()
-                model.generateContentStream(promptContent).collect { chunk ->
-                    chunk.text?.let { sb.append(it) }
-                }
-                sb.toString()
-            }
+    private fun buildTranscriptionPrompt(isChunk: Boolean): String =
+        if (isChunk) {
+            "Transcribe únicamente la letra cantada o hablada que suena en este fragmento de audio, en su idioma original.\n" +
+                "Reglas estrictas:\n" +
+                "- Escribe UNA frase o verso por línea.\n" +
+                "- Si solo hay música instrumental en este fragmento, devuelve una respuesta vacía.\n" +
+                "- NO agregues marcas de tiempo [00:00], numeración, títulos, notas ni explicaciones."
+        } else {
+            "Transcribe únicamente la letra cantada o hablada de este audio, en su idioma original.\n" +
+                "Reglas estrictas:\n" +
+                "- Escribe UNA frase o verso por línea.\n" +
+                "- NO agregues marcas de tiempo [00:00], numeración, títulos, notas ni explicaciones.\n" +
+                "- Respeta saltos de línea naturales según el ritmo de la canción."
         }
 
-        return try {
-            streamFrom(translationModel, 25_000L)
-        } catch (e: Exception) {
-            if (e is CancellationException && e !is TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                throw e
+    private fun cleanTranscriptBlock(raw: String): String =
+        TranslationJsonCodec.stripMarkdownFences(raw)
+            .replace(LRC_TAG_STRIP_REGEX, "")
+            .lines()
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .joinToString("\n")
+
+    private fun buildTranscriptionWindows(startMs: Long, endMs: Long): List<Pair<Long, Long>> {
+        val step = 75_000L
+        val overlap = 3_000L
+        val windows = mutableListOf<Pair<Long, Long>>()
+        var cursor = startMs
+        while (cursor < endMs) {
+            val remaining = endMs - cursor
+            if (remaining <= step + 15_000L) {
+                windows.add(cursor to endMs)
+                break
             }
-            val msg = e.message.orEmpty()
-            val transient = e is TimeoutCancellationException ||
-                e is RequestTimeoutException ||
-                e is QuotaExceededException ||
-                (e is ServerException && (msg.contains("429") || msg.contains("503") || msg.contains("504") ||
-                    msg.contains("overloaded", ignoreCase = true) || msg.contains("unavailable", ignoreCase = true)))
-            if (!transient) throw e
-            Log.w(TAG, "Primary transcription model transient failure; falling back to gemini-3.5-flash-lite", e)
-            streamFrom(translationFallbackModel, 35_000L)
+            windows.add(cursor to (cursor + step + overlap).coerceAtMost(endMs))
+            cursor += step
         }
+        return windows
     }
 
     fun importLyricsFileContent(content: String) {
@@ -908,19 +1070,50 @@ class NexaAppViewModel(
 
         viewModelScope.launch {
             _isTranslating.value = true
+            _translationStatus.value = "Traduciendo letra al español..."
             try {
-                val prompt = buildString {
-                    appendLine("Traduce al español natural y poético cada línea de esta canción.")
-                    appendLine("IMPORTANTE: Devuelve EXACTAMENTE ${sourceLines.size} líneas, una por línea, en el mismo orden, sin numeración, sin comillas y sin explicaciones.")
-                    appendLine()
-                    sourceLines.forEach { appendLine(it) }
+                val batches = sourceLines.chunked(40)
+                val allTranslatedLines = mutableListOf<String>()
+                batches.forEachIndexed { batchIdx, batch ->
+                    if (batches.size > 1) {
+                        _translationStatus.value = "Traduciendo bloque ${batchIdx + 1}/${batches.size}..."
+                    }
+                    val prompt = buildString {
+                        appendLine("Traduce al español natural, fluido y cantable las siguientes ${batch.size} líneas de canción.")
+                        appendLine("Reglas ESTRICTAS:")
+                        appendLine("- Devuelve un objeto JSON con 'lines', exactamente ${batch.size} elementos ordenados del 1 al ${batch.size}.")
+                        appendLine("- Cada elemento contiene 'i' (número 1..${batch.size}) y 'es' (su traducción exacta al español).")
+                        appendLine("- NO fusiones dos líneas, NO separes una línea en dos y NO agregues explicaciones.")
+                        appendLine()
+                        batch.forEachIndexed { idx, line ->
+                            appendLine("${idx + 1}. $line")
+                        }
+                    }
+
+                    val batchTranslated = GeminiResilience.executeWithFailover(
+                        primaryModel = translationJsonModel,
+                        secondaryModel = translationJsonFallbackModel,
+                        primaryTimeoutMs = 28_000L,
+                        fallbackTimeoutMs = 38_000L,
+                        streamCall = { model -> GeminiResilience.collectStreamPrompt(model, prompt) },
+                        parseAndValidate = { raw ->
+                            val parsed = TranslationJsonCodec.parseTranslatedLines(raw, batch)
+                            if (parsed.size != batch.size || parsed.all { it.isBlank() }) {
+                                throw RecoverableAiPayloadException("La traducción no conservó todas las líneas; reintentando.")
+                            }
+                            parsed
+                        },
+                        onFailoverNotice = { notice -> _translationStatus.value = notice }
+                    )
+                    allTranslatedLines.addAll(batchTranslated)
                 }
-                val translated = streamTranslationWithFailover(prompt).trim()
+
+                val translated = allTranslatedLines.joinToString("\n").trim()
                 if (translated.isBlank()) {
                     showMessage("No se recibió traducción. Inténtalo de nuevo.")
                 } else {
                     updateSpanishLyrics(translated)
-                    showMessage("Letra traducida al español correctamente.")
+                    showMessage("Letra traducida al español correctamente (${allTranslatedLines.size} líneas).")
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -929,37 +1122,8 @@ class NexaAppViewModel(
                 showMessage("Error al traducir: ${e.localizedMessage ?: "verifica tu conexión."}")
             } finally {
                 _isTranslating.value = false
+                _translationStatus.value = null
             }
-        }
-    }
-
-    private suspend fun streamTranslationWithFailover(prompt: String): String {
-        suspend fun streamFrom(model: GenerativeModel, timeoutMs: Long): String {
-            return withTimeout(timeoutMs) {
-                val sb = StringBuilder()
-                model.generateContentStream(prompt).collect { chunk ->
-                    chunk.text?.let { sb.append(it) }
-                }
-                sb.toString()
-            }
-        }
-
-        return try {
-            streamFrom(translationModel, 15_000L)
-        } catch (e: Exception) {
-            if (e is CancellationException && e !is TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                throw e
-            }
-            val msg = e.message.orEmpty()
-            val transient = e is TimeoutCancellationException ||
-                e is RequestTimeoutException ||
-                e is QuotaExceededException ||
-                (e is ServerException && (msg.contains("429") || msg.contains("503") || msg.contains("504") ||
-                    msg.contains("overloaded", ignoreCase = true) || msg.contains("unavailable", ignoreCase = true)))
-            if (!transient) throw e
-            Log.w(TAG, "Primary translation model transient failure; falling back to gemini-3.5-flash-lite", e)
-            streamFrom(translationFallbackModel, 25_000L)
         }
     }
 
@@ -1793,7 +1957,12 @@ class NexaAppViewModel(
                 )
                 result.onSuccess { uriStr ->
                     videoExportManager.markSavedToGallery(uriStr)
-                    showMessage("Video guardado en Galería (Movies/NEXA17).")
+                    val msg = if (uriStr.startsWith("file://")) {
+                        "Video guardado en la carpeta Movies/NEXA17 de la app."
+                    } else {
+                        "Video guardado en Galería (Movies/NEXA17)."
+                    }
+                    showMessage(msg)
                 }.onFailure { err ->
                     showMessage("No se pudo guardar en Galería: ${err.localizedMessage ?: "error desconocido"}")
                 }

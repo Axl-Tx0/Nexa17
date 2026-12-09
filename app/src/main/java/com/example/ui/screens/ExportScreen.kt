@@ -575,7 +575,7 @@ fun ExportScreen(
                                     icon = Icons.Default.Share,
                                     onClick = {
                                         onBuildShareIntent(exportState.outputFilePath)?.let { intent ->
-                                            context.startActivity(intent)
+                                            runCatching { context.startActivity(intent) }
                                         }
                                     },
                                     testTagName = "export_share_button",

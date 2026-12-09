@@ -107,6 +107,12 @@ import com.example.ui.theme.NexaPureWhite
 import com.example.ui.theme.NexaSurfaceBorder
 import com.example.ui.theme.NexaSurfaceElevated
 import com.example.ui.theme.NexaVoidBlack
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import com.example.engine.sync.OnlineLyricCandidate
+import com.example.engine.sync.OnlineLyricsFinder
+import com.example.ui.viewmodel.LyricsSearchUiState
 import kotlinx.coroutines.delay
 
 @Composable
@@ -115,12 +121,18 @@ fun LyricsEditorScreen(
     isOnline: Boolean,
     isTranslating: Boolean,
     isTranscribingAudio: Boolean = false,
+    translationStatusMessage: String? = null,
+    transcriptionStatusMessage: String? = null,
+    lyricsSearchState: LyricsSearchUiState = LyricsSearchUiState.Idle,
     onBack: () -> Unit,
     onStepNavigate: (Int) -> Unit,
     onUpdateLyrics: (String) -> Unit,
     onUpdateSpanishLyrics: (String) -> Unit,
     onTranslateToSpanish: () -> Unit,
     onTranscribeAudio: () -> Unit = {},
+    onSearchOnlineLyrics: (String) -> Unit = {},
+    onSelectOnlineLyrics: (OnlineLyricCandidate, Boolean) -> Unit = { _, _ -> },
+    onClearLyricsSearch: () -> Unit = {},
     onApplyEditedLyricsKeepingTiming: () -> Unit = {},
     onApplyPreset: (SubtitlePreset) -> Unit,
     onUpdateStyle: ((SubtitleStyle) -> SubtitleStyle) -> Unit,
@@ -136,6 +148,7 @@ fun LyricsEditorScreen(
     onProceedToSync: () -> Unit
 ) {
     val context = LocalContext.current
+    var showLyricsSearchDialog by remember { mutableStateOf(false) }
     val txtImportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -328,6 +341,16 @@ fun LyricsEditorScreen(
                     )
 
                     Spacer(modifier = Modifier.height(10.dp))
+                    NexaSecondaryButton(
+                        text = if (isOnline) "Buscar letra por nombre de canción" else "Buscar letra online (requiere Internet)",
+                        icon = Icons.Default.Search,
+                        enabled = isOnline && !isTranscribingAudio,
+                        onClick = { showLyricsSearchDialog = true },
+                        testTagName = "search_online_lyrics_button",
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
                     if (isTranscribingAudio) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -340,7 +363,7 @@ fun LyricsEditorScreen(
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
-                                text = "Escuchando canción y extrayendo letra con IA...",
+                                text = transcriptionStatusMessage ?: "Escuchando canción y extrayendo letra con IA...",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = NexaBrightCyan
                             )
@@ -432,7 +455,7 @@ fun LyricsEditorScreen(
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
-                                text = "Traduciendo letra al español con IA...",
+                                text = translationStatusMessage ?: "Traduciendo letra al español con IA...",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = NexaBrightCyan
                             )
@@ -503,6 +526,295 @@ fun LyricsEditorScreen(
                     testTagName = "lyrics_go_to_sync_button",
                     modifier = Modifier.fillMaxWidth()
                 )
+            }
+        }
+    }
+
+    if (showLyricsSearchDialog) {
+        val suggestedQuery = remember(project.id, project.audioDisplayName, project.videoDisplayName, project.name) {
+            listOfNotNull(project.audioDisplayName, project.videoDisplayName, project.name)
+                .map { OnlineLyricsFinder.suggestCleanSearchQuery(it) }
+                .firstOrNull { it.isNotBlank() }
+                .orEmpty()
+        }
+        OnlineLyricsSearchDialog(
+            initialQuery = suggestedQuery,
+            searchState = lyricsSearchState,
+            hasAudioToTranscribe = project.effectiveAudioUri != null,
+            onSearch = onSearchOnlineLyrics,
+            onSelectCandidate = { candidate, withLrc ->
+                onSelectOnlineLyrics(candidate, withLrc)
+                showLyricsSearchDialog = false
+            },
+            onFallbackTranscribeAudio = {
+                onClearLyricsSearch()
+                showLyricsSearchDialog = false
+                onTranscribeAudio()
+            },
+            onDismiss = {
+                onClearLyricsSearch()
+                showLyricsSearchDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun OnlineLyricsSearchDialog(
+    initialQuery: String,
+    searchState: LyricsSearchUiState,
+    hasAudioToTranscribe: Boolean,
+    onSearch: (String) -> Unit,
+    onSelectCandidate: (OnlineLyricCandidate, Boolean) -> Unit,
+    onFallbackTranscribeAudio: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var queryText by remember { mutableStateOf(initialQuery) }
+
+    LaunchedEffect(Unit) {
+        if (initialQuery.isNotBlank() && searchState is LyricsSearchUiState.Idle) {
+            onSearch(initialQuery)
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = NexaSurfaceElevated,
+            border = BorderStroke(1.dp, NexaSurfaceBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 24.dp)
+                .testTag("online_lyrics_search_dialog")
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Buscar letra de canción",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = NexaPureWhite
+                        )
+                        Text(
+                            text = "Carga letra limpia o sincronizada (.LRC) al instante",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NexaIceGray
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = "Cerrar buscador", tint = NexaIceGray)
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        value = queryText,
+                        onValueChange = { queryText = it },
+                        singleLine = true,
+                        placeholder = {
+                            Text("Ej: Coldplay - Viva La Vida", color = NexaIceGray.copy(alpha = 0.6f))
+                        },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { onSearch(queryText) }),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = NexaBrightCyan,
+                            unfocusedBorderColor = NexaSurfaceBorder,
+                            focusedTextColor = NexaPureWhite,
+                            unfocusedTextColor = NexaPureWhite,
+                            cursorColor = NexaBrightCyan
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("online_lyrics_query_input")
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = NexaBrightCyan,
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clickable(enabled = queryText.isNotBlank()) { onSearch(queryText) }
+                            .testTag("online_lyrics_submit_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Search, contentDescription = "Buscar", tint = NexaVoidBlack)
+                        }
+                    }
+                }
+
+                when (searchState) {
+                    is LyricsSearchUiState.Idle -> {
+                        Text(
+                            text = "Escribe el nombre de la canción y artista y presiona Buscar.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NexaIceGray
+                        )
+                    }
+                    is LyricsSearchUiState.Searching -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(vertical = 12.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                color = NexaBrightCyan,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Text(
+                                text = "Buscando coincidencias exactas...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = NexaPureWhite
+                            )
+                        }
+                    }
+                    is LyricsSearchUiState.Error -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = searchState.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFFBBF24)
+                            )
+                            if (hasAudioToTranscribe) {
+                                NexaSecondaryButton(
+                                    text = "Extraer directo del audio con IA",
+                                    icon = Icons.Default.GraphicEq,
+                                    onClick = onFallbackTranscribeAudio,
+                                    testTagName = "search_fallback_transcribe_button",
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+                    is LyricsSearchUiState.Results -> {
+                        if (searchState.items.isEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "No encontramos \"${searchState.query}\" en el catálogo. Prueba solo con el título o extráela directo del audio.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = NexaIceGray
+                                )
+                                if (hasAudioToTranscribe) {
+                                    NexaSecondaryButton(
+                                        text = "Extraer letra del audio con IA",
+                                        icon = Icons.Default.GraphicEq,
+                                        onClick = onFallbackTranscribeAudio,
+                                        testTagName = "search_empty_transcribe_button",
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+                        } else {
+                            LazyColumn(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(300.dp)
+                            ) {
+                                items(searchState.items.take(15), key = { it.id }) { candidate ->
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = NexaVoidBlack.copy(alpha = 0.7f),
+                                        border = BorderStroke(1.dp, NexaSurfaceBorder),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.padding(12.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = candidate.trackName,
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = NexaPureWhite,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    val meta = buildString {
+                                                        append(candidate.artistName)
+                                                        if (candidate.durationSeconds > 0) {
+                                                            val m = candidate.durationSeconds / 60
+                                                            val s = candidate.durationSeconds % 60
+                                                            append(" · %d:%02d".format(m, s))
+                                                        }
+                                                    }
+                                                    Text(
+                                                        text = meta,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = NexaIceGray,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                if (candidate.hasSyncedLrc) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        color = NexaBrightCyan.copy(alpha = 0.18f),
+                                                        border = BorderStroke(1.dp, NexaBrightCyan.copy(alpha = 0.5f))
+                                                    ) {
+                                                        Text(
+                                                            text = "LRC listo",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = NexaBrightCyan,
+                                                            fontWeight = FontWeight.Bold,
+                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                if (candidate.hasSyncedLrc) {
+                                                    NexaSecondaryButton(
+                                                        text = "Cargar letra + tiempos .LRC",
+                                                        icon = Icons.Default.AutoAwesome,
+                                                        onClick = { onSelectCandidate(candidate, true) },
+                                                        testTagName = "select_lrc_candidate_${candidate.id}",
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                }
+                                                TextButton(
+                                                    onClick = { onSelectCandidate(candidate, false) },
+                                                    modifier = Modifier.testTag("select_plain_candidate_${candidate.id}")
+                                                ) {
+                                                    Text(
+                                                        text = if (candidate.hasSyncedLrc) "Solo letra" else "Usar letra",
+                                                        color = NexaBrightCyan
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

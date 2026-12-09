@@ -126,6 +126,9 @@ fun Nexa17App(
     val waveformPeaks by viewModel.waveformPeaks.collectAsStateWithLifecycle()
     val cloudBackedProjectIds by viewModel.cloudBackedProjectIds.collectAsStateWithLifecycle()
     val isTranscribingAudio by viewModel.isTranscribingAudio.collectAsStateWithLifecycle()
+    val transcriptionStatus by viewModel.transcriptionStatus.collectAsStateWithLifecycle()
+    val translationStatus by viewModel.translationStatus.collectAsStateWithLifecycle()
+    val lyricsSearchState by viewModel.lyricsSearchState.collectAsStateWithLifecycle()
 
     LaunchedEffect(snackbarMessage) {
         val msg = snackbarMessage
@@ -338,12 +341,18 @@ fun Nexa17App(
                             isOnline = isOnline,
                             isTranslating = isTranslating,
                             isTranscribingAudio = isTranscribingAudio,
+                            translationStatusMessage = translationStatus,
+                            transcriptionStatusMessage = transcriptionStatus,
+                            lyricsSearchState = lyricsSearchState,
                             onBack = { navController.popBackStack() },
                             onStepNavigate = ::navigateToWorkflowStep,
                             onUpdateLyrics = viewModel::updateRawLyrics,
                             onUpdateSpanishLyrics = viewModel::updateSpanishLyrics,
                             onTranslateToSpanish = viewModel::translateLyricsToSpanishWithAi,
                             onTranscribeAudio = viewModel::transcribeAudioLyricsWithAi,
+                            onSearchOnlineLyrics = viewModel::searchOnlineLyrics,
+                            onSelectOnlineLyrics = viewModel::applyOnlineLyricCandidate,
+                            onClearLyricsSearch = viewModel::clearLyricsSearchState,
                             onApplyEditedLyricsKeepingTiming = viewModel::applyEditedLyricsKeepingTiming,
                             onApplyPreset = viewModel::applySubtitlePreset,
                             onUpdateStyle = viewModel::updateSubtitleStyle,

@@ -241,6 +241,26 @@ fun ImportMediaScreen(
                 }
             }
 
+            if (!hasAnyValidMedia && (project.rawLyrics.isNotBlank() || project.phrases.isNotEmpty())) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = NexaBrightCyan.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, NexaBrightCyan.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("import_cloud_relink_banner")
+                    ) {
+                        Text(
+                            text = "Proyecto restaurado: tus letras, estilo y tiempos están guardados. Vuelve a seleccionar tu video MP4 o archivo de audio en este dispositivo para previsualizar y exportar.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NexaPureWhite,
+                            modifier = Modifier.padding(14.dp)
+                        )
+                    }
+                }
+            }
+
             // Option A: Video MP4
             item {
                 NexaCard(highlighted = project.videoUri != null) {
@@ -685,30 +705,6 @@ fun ImportMediaScreen(
                                     label = "DURACIÓN",
                                     value = formatClock(activeSpanMs),
                                     modifier = Modifier.weight(1f)
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.height(10.dp))
-
-                            NexaWaveformBar(
-                                peaks = waveformPeaks,
-                                durationMs = safeDurationMs,
-                                currentPosMs = currentPosMs,
-                                trimStartMs = activeStartMs,
-                                trimEndMs = activeEndMs,
-                                onSeekTo = { seekMs ->
-                                    isTestingTrim = false
-                                    playerController.seekTo(seekMs)
-                                },
-                                modifier = Modifier.testTag("import_waveform_bar")
-                            )
-
-                            if (project.phrases.isNotEmpty()) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    text = "Tus ${project.phrases.size} frases sincronizadas se reajustan automáticamente al mover el recorte.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = NexaBrightCyan
                                 )
                             }
 

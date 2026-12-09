@@ -29,39 +29,65 @@ object GallerySaver {
                 .ifBlank { "NEXA17_Video" }
                 .let { if (it.endsWith(".mp4", ignoreCase = true)) it else "$it.mp4" }
 
-            val resolver = context.contentResolver
-            val values = ContentValues().apply {
-                put(MediaStore.Video.Media.DISPLAY_NAME, cleanFileName)
-                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val resolver = context.contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.Video.Media.DISPLAY_NAME, cleanFileName)
+                    put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
                     put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/NEXA17")
                     put(MediaStore.Video.Media.IS_PENDING, 1)
                 }
-            }
+                val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                val uri = resolver.insert(collection, values)
+                    ?: error("No se pudo crear el archivo en la galería del dispositivo.")
 
-            val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-            } else {
-                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-            }
+                resolver.openOutputStream(uri)?.use { out ->
+                    sourceFile.inputStream().use { input ->
+                        input.copyTo(out)
+                    }
+                } ?: error("No se pudo escribir el video en MediaStore.")
 
-            val uri = resolver.insert(collection, values)
-                ?: error("No se pudo crear el archivo en la galería del dispositivo.")
-
-            resolver.openOutputStream(uri)?.use { out ->
-                sourceFile.inputStream().use { input ->
-                    input.copyTo(out)
-                }
-            } ?: error("No se pudo escribir el video en MediaStore.")
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val completeValues = ContentValues().apply {
                     put(MediaStore.Video.Media.IS_PENDING, 0)
                 }
                 resolver.update(uri, completeValues, null, null)
-            }
+                uri.toString()
+            } else {
+                // Zero-permission fallback for Android 7–9 (API 24–28): try MediaStore if permitted,
+                // otherwise copy to app-external Movies/NEXA17 without requesting broad storage permissions.
+                val mediaStoreSaved = runCatching {
+                    val resolver = context.contentResolver
+                    val values = ContentValues().apply {
+                        put(MediaStore.Video.Media.DISPLAY_NAME, cleanFileName)
+                        put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                    }
+                    val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: return@runCatching null
+                    resolver.openOutputStream(uri)?.use { out ->
+                        sourceFile.inputStream().use { input -> input.copyTo(out) }
+                    } ?: return@runCatching null
+                    uri.toString()
+                }.getOrNull()
 
-            uri.toString()
+                if (mediaStoreSaved != null) {
+                    mediaStoreSaved
+                } else {
+                    val moviesDir = File(
+                        context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: context.filesDir,
+                        "NEXA17"
+                    ).apply { if (!exists()) mkdirs() }
+                    val outFile = File(moviesDir, cleanFileName)
+                    sourceFile.inputStream().use { input ->
+                        outFile.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    android.media.MediaScannerConnection.scanFile(
+                        context,
+                        arrayOf(outFile.absolutePath),
+                        arrayOf("video/mp4"),
+                        null
+                    )
+                    android.net.Uri.fromFile(outFile).toString()
+                }
+            }
         }
     }
 
