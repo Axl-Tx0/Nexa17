@@ -62,6 +62,7 @@ class MainActivity : ComponentActivity() {
                     authViewModel.trySilentSignIn(this@MainActivity)
                 }
 
+                val activeUser = accountState.currentUser
                 when {
                     accountState.isInitializing -> {
                         Box(
@@ -91,7 +92,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    accountState.currentUser == null -> {
+                    activeUser == null -> {
                         AuthScreen(
                             isSigningIn = accountState.isSigningIn,
                             errorMessage = accountState.errorMessage,
@@ -100,7 +101,7 @@ class MainActivity : ComponentActivity() {
                     }
 
                     else -> {
-                        val activeUid = accountState.currentUser!!.uid
+                        val activeUid = activeUser.uid
                         key(activeUid) {
                             val appViewModel: NexaAppViewModel = viewModel(
                                 key = activeUid,

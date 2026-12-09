@@ -4,7 +4,11 @@ import android.content.Context
 import com.example.R
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.MetadataChanges
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -27,14 +31,15 @@ sealed interface AppUpdateState {
         val latestVersion: String,
         val latestVersionCode: Int,
         val releaseNotes: String,
-        val releaseUrl: String
+        val releaseUrl: String,
+        val isMandatory: Boolean = true
     ) : AppUpdateState
 
     data class Error(val message: String) : AppUpdateState
 }
 
 /**
- * Automatic 1-tap update detector for NEXA17.
+ * Automatic & mandatory update detector for NEXA17.
  * Queries Firestore `app_config/updates` (zero configuration required from end users) and
  * optionally cross-checks GitHub Releases if configured by the admin. Strictly Play-Policy
  * compliant: zero dynamic code loading or APK sideloading.
@@ -97,6 +102,61 @@ object AppUpdateChecker {
         return if (trimmed.startsWith("https://", ignoreCase = true)) trimmed else ""
     }
 
+    /**
+     * Real-time observer on `app_config/updates` so newly published mandatory updates immediately
+     * lock active clients without requiring an app restart.
+     */
+    fun observeRemoteUpdateConfig(
+        appContext: Context,
+        currentVersionName: String,
+        currentVersionCode: Int
+    ): Flow<AppUpdateState?> = callbackFlow {
+        val dbId = appContext.getString(R.string.firestore_database_id)
+        val db = FirebaseFirestore.getInstance(dbId)
+        val registration = db.collection("app_config").document("updates")
+            .addSnapshotListener(MetadataChanges.EXCLUDE) { snapshot, error ->
+                if (error != null) {
+                    close(error)
+                    return@addSnapshotListener
+                }
+                if (snapshot == null || !snapshot.exists()) {
+                    trySend(null)
+                    return@addSnapshotListener
+                }
+                val docCode = snapshot.getLong("latestVersionCode")?.toInt() ?: currentVersionCode
+                val docName = snapshot.getString("latestVersionName")?.trim().orEmpty().ifBlank { currentVersionName }
+                val docNotes = snapshot.getString("releaseNotes")?.trim().orEmpty()
+                val docUrl = sanitizeHttpsUrl(snapshot.getString("releaseUrl").orEmpty())
+                val docSlug = normalizeRepoSlug(snapshot.getString("githubRepoSlug").orEmpty()).orEmpty()
+                val docMandatory = snapshot.getBoolean("mandatory") ?: true
+                val resolvedUrl = docUrl.ifBlank {
+                    if (docSlug.isNotBlank()) "https://github.com/$docSlug/releases/latest" else ""
+                }
+                val isNewer = docCode > currentVersionCode || isRemoteVersionNewer(currentVersionName, docName)
+                if (isNewer) {
+                    trySend(
+                        AppUpdateState.UpdateAvailable(
+                            currentVersion = currentVersionName,
+                            latestVersion = docName,
+                            latestVersionCode = maxOf(docCode, currentVersionCode + 1),
+                            releaseNotes = docNotes.ifBlank { "Nueva actualización obligatoria disponible para NEXA17." },
+                            releaseUrl = resolvedUrl,
+                            isMandatory = docMandatory
+                        )
+                    )
+                } else {
+                    trySend(
+                        AppUpdateState.UpToDate(
+                            currentVersion = currentVersionName,
+                            latestVersion = docName,
+                            currentVersionCode = currentVersionCode
+                        )
+                    )
+                }
+            }
+        awaitClose { registration.remove() }
+    }
+
     suspend fun checkForUpdatesAutomatic(
         appContext: Context,
         currentVersionName: String,
@@ -107,6 +167,7 @@ object AppUpdateChecker {
         var remoteVersionName = currentVersionName
         var remoteNotes = ""
         var remoteUrl = ""
+        var remoteMandatory = true
         var resolvedGithubSlug = normalizeRepoSlug(fallbackRepoInput).orEmpty()
         var firestoreSucceeded = false
         var firestoreError: Throwable? = null
@@ -123,6 +184,7 @@ object AppUpdateChecker {
                 val docNotes = snap.getString("releaseNotes")?.trim().orEmpty()
                 val docUrl = snap.getString("releaseUrl")?.trim().orEmpty()
                 val docSlug = snap.getString("githubRepoSlug")?.trim().orEmpty()
+                val docMandatory = snap.getBoolean("mandatory")
 
                 if (docCode != null && docCode > remoteVersionCode) {
                     remoteVersionCode = docCode
@@ -137,6 +199,9 @@ object AppUpdateChecker {
                 if (safeDocUrl.isNotBlank()) {
                     remoteUrl = safeDocUrl
                 }
+                if (docMandatory != null) {
+                    remoteMandatory = docMandatory
+                }
                 normalizeRepoSlug(docSlug)?.let { resolvedGithubSlug = it }
             }
         }.onFailure { err ->
@@ -145,12 +210,20 @@ object AppUpdateChecker {
 
         // 2. Optional secondary check: GitHub Releases if admin configured a repository slug
         if (resolvedGithubSlug.isNotBlank()) {
-            val ghState = checkGitHubReleaseInternal(resolvedGithubSlug, currentVersionName, currentVersionCode)
+            val ghState = checkGitHubReleaseInternal(
+                slug = resolvedGithubSlug,
+                currentVersionName = currentVersionName,
+                currentVersionCode = currentVersionCode,
+                defaultMandatory = remoteMandatory
+            )
             if (ghState is AppUpdateState.UpdateAvailable) {
                 val firestoreNewerThanCurrent =
                     remoteVersionCode > currentVersionCode || isRemoteVersionNewer(currentVersionName, remoteVersionName)
                 if (!firestoreNewerThanCurrent || isRemoteVersionNewer(remoteVersionName, ghState.latestVersion)) {
-                    return@withContext ghState
+                    return@withContext ghState.copy(
+                        releaseUrl = ghState.releaseUrl.ifBlank { remoteUrl },
+                        isMandatory = remoteMandatory
+                    )
                 }
             }
         }
@@ -159,12 +232,22 @@ object AppUpdateChecker {
             isRemoteVersionNewer(currentVersionName, remoteVersionName)
 
         if (isNewer) {
+            val resolvedUrl = remoteUrl.ifBlank {
+                if (resolvedGithubSlug.isNotBlank()) "https://github.com/$resolvedGithubSlug/releases/latest" else ""
+            }
             return@withContext AppUpdateState.UpdateAvailable(
                 currentVersion = currentVersionName,
                 latestVersion = remoteVersionName,
                 latestVersionCode = remoteVersionCode,
-                releaseNotes = remoteNotes.ifBlank { "Nueva actualización disponible para NEXA17." },
-                releaseUrl = remoteUrl
+                releaseNotes = remoteNotes.ifBlank {
+                    if (remoteMandatory) {
+                        "Nueva actualización obligatoria disponible para NEXA17."
+                    } else {
+                        "Nueva actualización disponible para NEXA17."
+                    }
+                },
+                releaseUrl = resolvedUrl,
+                isMandatory = remoteMandatory
             )
         }
 
@@ -187,7 +270,8 @@ object AppUpdateChecker {
         latestVersionCode: Int,
         releaseNotes: String,
         releaseUrl: String,
-        githubRepoSlug: String
+        githubRepoSlug: String,
+        isMandatory: Boolean = true
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val cleanName = latestVersionName.trim().take(40)
         if (cleanName.isBlank()) {
@@ -207,6 +291,7 @@ object AppUpdateChecker {
                 "releaseNotes" to cleanNotes,
                 "releaseUrl" to safeUrl,
                 "githubRepoSlug" to cleanSlug,
+                "mandatory" to isMandatory,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             db.collection("app_config").document("updates").set(payload).await()
@@ -217,7 +302,8 @@ object AppUpdateChecker {
     private fun checkGitHubReleaseInternal(
         slug: String,
         currentVersionName: String,
-        currentVersionCode: Int
+        currentVersionCode: Int,
+        defaultMandatory: Boolean
     ): AppUpdateState {
         val apiUrl = "https://api.github.com/repos/$slug/releases/latest"
         val request = Request.Builder()
@@ -246,7 +332,8 @@ object AppUpdateChecker {
                         latestVersion = tagName,
                         latestVersionCode = currentVersionCode + 1,
                         releaseNotes = notes,
-                        releaseUrl = htmlUrl
+                        releaseUrl = htmlUrl,
+                        isMandatory = defaultMandatory
                     )
                 } else {
                     AppUpdateState.UpToDate(

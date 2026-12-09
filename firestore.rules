@@ -197,6 +197,7 @@ service cloud.firestore {
           'releaseNotes',
           'releaseUrl',
           'githubRepoSlug',
+          'mandatory',
           'updatedAt'
         ]) &&
         hasAllRequiredFields([
@@ -215,6 +216,7 @@ service cloud.firestore {
         data.releaseNotes.size() <= 1000 &&
         (!('releaseUrl' in data) || (data.releaseUrl is string && data.releaseUrl.size() <= 512)) &&
         (!('githubRepoSlug' in data) || (data.githubRepoSlug is string && data.githubRepoSlug.size() <= 120)) &&
+        (!('mandatory' in data) || data.mandatory is bool) &&
         data.updatedAt is timestamp;
     }
 

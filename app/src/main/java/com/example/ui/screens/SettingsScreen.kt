@@ -83,7 +83,7 @@ fun SettingsScreen(
     accountState: NexaAccountUiState = NexaAccountUiState(isInitializing = false),
     appUpdateState: AppUpdateState = AppUpdateState.Idle,
     onCheckForUpdates: () -> Unit = {},
-    onPublishAppUpdate: (versionName: String, versionCode: Int, notes: String, releaseUrl: String, githubSlug: String) -> Unit = { _, _, _, _, _ -> },
+    onPublishAppUpdate: (versionName: String, versionCode: Int, notes: String, releaseUrl: String, githubSlug: String, isMandatory: Boolean) -> Unit = { _, _, _, _, _, _ -> },
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onRefreshCache: () -> Unit,
     onClearCache: () -> Unit,
@@ -101,6 +101,7 @@ fun SettingsScreen(
     var adminRepoSlugDraft by remember(settings.githubRepoSlug) {
         mutableStateOf(settings.githubRepoSlug)
     }
+    var adminMandatoryDraft by remember { mutableStateOf(true) }
 
     LaunchedEffect(Unit) {
         onRefreshCache()
@@ -441,9 +442,13 @@ fun SettingsScreen(
                                     modifier = Modifier.padding(12.dp)
                                 ) {
                                     Text(
-                                        text = "Nueva actualización detectada: v${appUpdateState.latestVersion.removePrefix("v").removePrefix("V")}",
+                                        text = if (appUpdateState.isMandatory) {
+                                            "Actualización obligatoria: v${appUpdateState.latestVersion.removePrefix("v").removePrefix("V")}"
+                                        } else {
+                                            "Nueva actualización detectada: v${appUpdateState.latestVersion.removePrefix("v").removePrefix("V")}"
+                                        },
                                         style = MaterialTheme.typography.titleSmall,
-                                        color = NexaBrightCyan,
+                                        color = if (appUpdateState.isMandatory) NexaErrorRed else NexaBrightCyan,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
@@ -595,6 +600,35 @@ fun SettingsScreen(
                                     .testTag("settings_admin_github_repo")
                             )
                             Spacer(modifier = Modifier.height(10.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Actualización obligatoria",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = NexaPureWhite,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "Bloquea toda la app hasta que el usuario actualice",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = NexaIceGray
+                                    )
+                                }
+                                Switch(
+                                    checked = adminMandatoryDraft,
+                                    onCheckedChange = { adminMandatoryDraft = it },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = NexaPureWhite,
+                                        checkedTrackColor = NexaElectricBlue
+                                    ),
+                                    modifier = Modifier.testTag("settings_admin_mandatory_switch")
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
                             NexaPrimaryButton(
                                 text = "Publicar versión en la nube",
                                 icon = Icons.Default.Save,
@@ -605,7 +639,8 @@ fun SettingsScreen(
                                         code,
                                         adminReleaseNotesDraft,
                                         adminReleaseUrlDraft,
-                                        adminRepoSlugDraft
+                                        adminRepoSlugDraft,
+                                        adminMandatoryDraft
                                     )
                                 },
                                 testTagName = "settings_admin_publish_button",

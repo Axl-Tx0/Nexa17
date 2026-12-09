@@ -57,6 +57,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.R
+import com.example.core.AppUpdateState
+import com.example.ui.components.MandatoryUpdateBlockingOverlay
 import com.example.ui.screens.ExportScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.ImportMediaScreen
@@ -198,8 +200,9 @@ fun Nexa17App(
         }
     }
 
-    Scaffold(
-        containerColor = NexaNavyCanvas,
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            containerColor = NexaNavyCanvas,
         snackbarHost = {
             SnackbarHost(hostState = snackbarHostState) { data ->
                 Snackbar(
@@ -513,7 +516,7 @@ fun Nexa17App(
                         cacheSizeBytes = cacheSizeBytes,
                         accountState = accountState,
                         appUpdateState = appUpdateState,
-                        onCheckForUpdates = viewModel::checkForAppUpdates,
+                        onCheckForUpdates = { viewModel.checkForAppUpdates(silentOnError = false) },
                         onPublishAppUpdate = viewModel::publishAppUpdateConfig,
                         onUpdateSettings = viewModel::updateSettings,
                         onRefreshCache = viewModel::refreshCacheSize,
@@ -522,6 +525,20 @@ fun Nexa17App(
                     )
                 }
             }
+        }
+        }
+
+        val mandatoryUpdate = (appUpdateState as? AppUpdateState.UpdateAvailable)
+            ?.takeIf { it.isMandatory }
+        if (mandatoryUpdate != null) {
+            MandatoryUpdateBlockingOverlay(
+                update = mandatoryUpdate,
+                isAdmin = accountState.isAdmin,
+                githubRepoSlug = settings.githubRepoSlug,
+                statusMessage = snackbarMessage,
+                onRecheckUpdates = { viewModel.checkForAppUpdates(silentOnError = false) },
+                onAdminPublishUpdate = viewModel::publishAppUpdateConfig
+            )
         }
     }
 }

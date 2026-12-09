@@ -371,6 +371,7 @@ test("app_config/updates is readable by signed-in users and writable ONLY by ver
     releaseNotes: "Mejoras de audio y exportación MP4",
     releaseUrl: "https://play.google.com/store/apps/details?id=com.aistudio.nexa17.vxkrmq",
     githubRepoSlug: "",
+    mandatory: true,
     updatedAt: now,
   };
 
@@ -382,8 +383,22 @@ test("app_config/updates is readable by signed-in users and writable ONLY by ver
   await assertFails(aliceDb.collection("app_config").doc("updates").set(validConfig));
   await assertFails(aliceDb.collection("app_config").get());
 
-  // Verified admin can publish valid update config
+  // Verified admin can publish valid update config (mandatory true or false)
   await assertSucceeds(adminDb.collection("app_config").doc("updates").set(validConfig));
+  await assertSucceeds(
+    adminDb.collection("app_config").doc("updates").set({
+      ...validConfig,
+      mandatory: false,
+    })
+  );
+
+  // Admin cannot set invalid non-bool mandatory type
+  await assertFails(
+    adminDb.collection("app_config").doc("updates").set({
+      ...validConfig,
+      mandatory: "yes",
+    })
+  );
 
   // Signed-in user can read the published update config
   await assertSucceeds(aliceDb.collection("app_config").doc("updates").get());

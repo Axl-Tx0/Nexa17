@@ -182,6 +182,48 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "AppUpdateConfig": {
+      "title": "AppUpdateConfig",
+      "description": "Cloud release configuration for automatic and mandatory NEXA17 app updates",
+      "type": "object",
+      "properties": {
+        "latestVersionCode": {
+          "type": "integer",
+          "description": "Latest published Android versionCode"
+        },
+        "latestVersionName": {
+          "type": "string",
+          "description": "Latest published human-readable version name"
+        },
+        "releaseNotes": {
+          "type": "string",
+          "description": "Changelog summary displayed on update prompt"
+        },
+        "releaseUrl": {
+          "type": "string",
+          "description": "Optional HTTPS download or store URL"
+        },
+        "githubRepoSlug": {
+          "type": "string",
+          "description": "Optional owner/repo slug for GitHub Releases check"
+        },
+        "mandatory": {
+          "type": "boolean",
+          "description": "When true, blocks usage of outdated builds until updated"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when update config was published"
+        }
+      },
+      "required": [
+        "latestVersionCode",
+        "latestVersionName",
+        "releaseNotes",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -202,6 +244,12 @@
         "$ref": "#/entities/ProjectBackup"
       },
       "description": "Per-user cloud backups of NEXA17 projects, lyrics, styles, and timestamps"
+    },
+    "/app_config/{configId}": {
+      "schema": {
+        "$ref": "#/entities/AppUpdateConfig"
+      },
+      "description": "Admin-managed app update metadata read by signed-in users"
     }
   }
 }

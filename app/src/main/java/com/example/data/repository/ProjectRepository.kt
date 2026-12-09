@@ -3,7 +3,9 @@ package com.example.data.repository
 import com.example.data.local.ProjectDao
 import com.example.data.local.ProjectEntity
 import com.example.domain.model.VideoProject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -30,7 +32,7 @@ class ProjectRepository(
                 }
             }.getOrNull()
         }
-    }
+    }.flowOn(Dispatchers.Default)
 
     suspend fun claimLegacyUnownedIfFirstOwner() {
         if (ownerUid.isBlank()) return

@@ -19,3 +19,14 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+-keepattributes *Annotation*,InnerClasses
+-keepclassmembers class * {
+    @androidx.annotation.Keep <fields>;
+    @androidx.annotation.Keep <methods>;
+}
+-keep @androidx.annotation.Keep class * { *; }
+-keep class com.example.data.repository.UserProfile { *; }
+-keep class com.example.domain.model.** { *; }
+-keep class com.example.data.local.** { *; }
+

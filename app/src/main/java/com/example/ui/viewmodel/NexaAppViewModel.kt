@@ -181,7 +181,13 @@ class NexaAppViewModel(
 
     private fun initializeUserWorkspace() {
         viewModelScope.launch {
-            projectRepository.claimLegacyUnownedIfFirstOwner()
+            try {
+                projectRepository.claimLegacyUnownedIfFirstOwner()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Legacy project claim warning", e)
+            }
             if (ownerUid.isBlank()) return@launch
 
             // Observe cloud project backups and restore / merge into device Room DB cleanly
@@ -242,12 +248,73 @@ class NexaAppViewModel(
                 }
             }
 
-            // Whenever connectivity comes back, flush any projects created/edited while offline
+            // Restore cached mandatory update immediately so offline restarts stay locked until updated
             launch {
-                networkMonitor.isOnline.collect { online ->
-                    if (online) {
-                        syncPendingOfflineProjects()
+                try {
+                    val cached = settingsDataStore.cachedMandatoryUpdateFlow(
+                        currentVersionName = BuildConfig.VERSION_NAME,
+                        currentVersionCode = BuildConfig.VERSION_CODE
+                    ).first()
+                    if (cached != null) {
+                        _appUpdateState.value = cached
                     }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Cached update read warning", e)
+                }
+            }
+
+            // Real-time cloud listener on app_config/updates for immediate mandatory update enforcement
+            launch {
+                try {
+                    AppUpdateChecker.observeRemoteUpdateConfig(
+                        appContext = appContext,
+                        currentVersionName = BuildConfig.VERSION_NAME,
+                        currentVersionCode = BuildConfig.VERSION_CODE
+                    ).collect { remoteState ->
+                        when (remoteState) {
+                            is AppUpdateState.UpdateAvailable -> {
+                                _appUpdateState.value = remoteState
+                                settingsDataStore.saveMandatoryUpdateCache(remoteState)
+                            }
+                            is AppUpdateState.UpToDate -> {
+                                val current = _appUpdateState.value
+                                val keepNewerGithubUpdate = current is AppUpdateState.UpdateAvailable &&
+                                    AppUpdateChecker.isRemoteVersionNewer(remoteState.latestVersion, current.latestVersion)
+                                if (!keepNewerGithubUpdate) {
+                                    settingsDataStore.clearMandatoryUpdateCache()
+                                    if (current is AppUpdateState.UpdateAvailable) {
+                                        _appUpdateState.value = remoteState
+                                    }
+                                }
+                            }
+                            else -> Unit
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Remote update config listener warning", e)
+                }
+            }
+
+            // Automatic startup update check (silent if offline)
+            checkForAppUpdates(silentOnError = true)
+
+            // Whenever connectivity comes back, flush any projects created/edited while offline and check updates
+            launch {
+                try {
+                    networkMonitor.isOnline.collect { online ->
+                        if (online) {
+                            syncPendingOfflineProjects()
+                            checkForAppUpdates(silentOnError = true)
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Offline project flush warning", e)
                 }
             }
         }
@@ -2086,22 +2153,60 @@ class NexaAppViewModel(
         }
     }
 
-    fun checkForAppUpdates() {
+    fun checkForAppUpdates(silentOnError: Boolean = false) {
         if (_appUpdateState.value is AppUpdateState.Checking) return
+        val existingMandatory = (_appUpdateState.value as? AppUpdateState.UpdateAvailable)
+            ?.takeIf { it.isMandatory }
         viewModelScope.launch {
             if (!networkMonitor.isCurrentlyOnline()) {
-                _appUpdateState.value = AppUpdateState.Error(
-                    "Sin conexión a Internet. Conéctate para buscar actualizaciones."
-                )
+                if (existingMandatory != null) {
+                    _appUpdateState.value = existingMandatory
+                    if (!silentOnError) {
+                        showMessage("Sin conexión a Internet. Conéctate y actualiza NEXA17 para continuar.")
+                    }
+                } else if (!silentOnError) {
+                    _appUpdateState.value = AppUpdateState.Error(
+                        "Sin conexión a Internet. Conéctate para buscar actualizaciones."
+                    )
+                }
                 return@launch
             }
-            _appUpdateState.value = AppUpdateState.Checking
-            _appUpdateState.value = AppUpdateChecker.checkForUpdatesAutomatic(
+            if (!silentOnError || existingMandatory == null) {
+                _appUpdateState.value = AppUpdateState.Checking
+            }
+            val result = AppUpdateChecker.checkForUpdatesAutomatic(
                 appContext = appContext,
                 currentVersionName = BuildConfig.VERSION_NAME,
                 currentVersionCode = BuildConfig.VERSION_CODE,
                 fallbackRepoInput = settings.value.githubRepoSlug
             )
+            when (result) {
+                is AppUpdateState.UpdateAvailable -> {
+                    settingsDataStore.saveMandatoryUpdateCache(result)
+                    _appUpdateState.value = result
+                }
+                is AppUpdateState.UpToDate -> {
+                    settingsDataStore.clearMandatoryUpdateCache()
+                    _appUpdateState.value = if (silentOnError && existingMandatory == null) {
+                        AppUpdateState.Idle
+                    } else {
+                        result
+                    }
+                }
+                is AppUpdateState.Error -> {
+                    if (existingMandatory != null) {
+                        _appUpdateState.value = existingMandatory
+                        if (!silentOnError) {
+                            showMessage(result.message)
+                        }
+                    } else if (!silentOnError) {
+                        _appUpdateState.value = result
+                    } else {
+                        _appUpdateState.value = AppUpdateState.Idle
+                    }
+                }
+                else -> _appUpdateState.value = result
+            }
         }
     }
 
@@ -2110,7 +2215,8 @@ class NexaAppViewModel(
         versionCode: Int,
         releaseNotes: String,
         releaseUrl: String,
-        githubRepoSlug: String
+        githubRepoSlug: String,
+        isMandatory: Boolean = true
     ) {
         viewModelScope.launch {
             if (!networkMonitor.isCurrentlyOnline()) {
@@ -2127,11 +2233,18 @@ class NexaAppViewModel(
                 latestVersionCode = versionCode,
                 releaseNotes = releaseNotes,
                 releaseUrl = releaseUrl,
-                githubRepoSlug = cleanSlug
+                githubRepoSlug = cleanSlug,
+                isMandatory = isMandatory
             )
             result.onSuccess {
-                showMessage("Actualización v${versionName.trim()} publicada en la nube.")
-                checkForAppUpdates()
+                showMessage(
+                    if (isMandatory) {
+                        "Actualización obligatoria v${versionName.trim()} publicada en la nube."
+                    } else {
+                        "Actualización v${versionName.trim()} publicada en la nube."
+                    }
+                )
+                checkForAppUpdates(silentOnError = false)
             }.onFailure { err ->
                 showMessage("No se pudo publicar: ${err.localizedMessage ?: "verifica permisos de administrador."}")
             }

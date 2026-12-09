@@ -14,11 +14,11 @@ class NetworkMonitor(context: Context) {
     private val connectivityManager =
         context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
 
-    fun isCurrentlyOnline(): Boolean {
-        val activeNetwork = connectivityManager.activeNetwork ?: return false
-        val capabilities = connectivityManager.getNetworkCapabilities(activeNetwork) ?: return false
-        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-    }
+    fun isCurrentlyOnline(): Boolean = runCatching {
+        val activeNetwork = connectivityManager.activeNetwork ?: return@runCatching false
+        val capabilities = connectivityManager.getNetworkCapabilities(activeNetwork) ?: return@runCatching false
+        capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }.getOrDefault(false)
 
     val isOnline: Flow<Boolean> = callbackFlow {
         trySend(isCurrentlyOnline())

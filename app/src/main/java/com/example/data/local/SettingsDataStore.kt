@@ -3,14 +3,20 @@ package com.example.data.local
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.core.AppUpdateChecker
+import com.example.core.AppUpdateState
 import com.example.domain.model.AppSettings
 import com.example.domain.model.AspectRatioFormat
 import com.example.domain.model.ExportQuality
 import com.example.domain.model.SyncPreference
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import java.io.IOException
 
 private val Context.nexaSettingsDataStore by preferencesDataStore(name = "nexa17_settings")
 
@@ -25,6 +31,12 @@ class SettingsDataStore(private val context: Context) {
         val FAVORITE_STYLE_IDS = stringPreferencesKey("favorite_style_ids")
         val RECENT_STYLE_IDS = stringPreferencesKey("recent_style_ids")
         val GITHUB_REPO_SLUG = stringPreferencesKey("github_repo_slug")
+
+        val CACHED_REQ_MANDATORY = booleanPreferencesKey("cached_req_update_mandatory")
+        val CACHED_REQ_VERSION_CODE = intPreferencesKey("cached_req_update_code")
+        val CACHED_REQ_VERSION_NAME = stringPreferencesKey("cached_req_update_name")
+        val CACHED_REQ_NOTES = stringPreferencesKey("cached_req_update_notes")
+        val CACHED_REQ_URL = stringPreferencesKey("cached_req_update_url")
     }
 
     private fun decodeIdList(raw: String?): List<String> =
@@ -40,23 +52,85 @@ class SettingsDataStore(private val context: Context) {
             .distinct()
             .joinToString("|")
 
-    val settingsFlow: Flow<AppSettings> = context.nexaSettingsDataStore.data.map { prefs ->
-        AppSettings(
-            syncPreference = prefs[Keys.SYNC_PREF]
-                ?.let { runCatching { SyncPreference.valueOf(it) }.getOrNull() }
-                ?: SyncPreference.AUTO,
-            defaultQuality = prefs[Keys.DEFAULT_QUALITY]
-                ?.let { runCatching { ExportQuality.valueOf(it) }.getOrNull() }
-                ?: ExportQuality.FULL_HD_1080P,
-            defaultAspectRatio = prefs[Keys.DEFAULT_ASPECT]
-                ?.let { runCatching { AspectRatioFormat.valueOf(it) }.getOrNull() }
-                ?: AspectRatioFormat.VERTICAL_9_16,
-            autoSaveEnabled = prefs[Keys.AUTO_SAVE] ?: true,
-            customAlignmentServerUrl = prefs[Keys.CUSTOM_SERVER_URL].orEmpty(),
-            favoriteStyleIds = decodeIdList(prefs[Keys.FAVORITE_STYLE_IDS]),
-            recentStyleIds = decodeIdList(prefs[Keys.RECENT_STYLE_IDS]),
-            githubRepoSlug = prefs[Keys.GITHUB_REPO_SLUG].orEmpty()
-        )
+    val settingsFlow: Flow<AppSettings> = context.nexaSettingsDataStore.data
+        .catch { exception ->
+            if (exception is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }
+        .map { prefs ->
+            AppSettings(
+                syncPreference = prefs[Keys.SYNC_PREF]
+                    ?.let { runCatching { SyncPreference.valueOf(it) }.getOrNull() }
+                    ?: SyncPreference.AUTO,
+                defaultQuality = prefs[Keys.DEFAULT_QUALITY]
+                    ?.let { runCatching { ExportQuality.valueOf(it) }.getOrNull() }
+                    ?: ExportQuality.FULL_HD_1080P,
+                defaultAspectRatio = prefs[Keys.DEFAULT_ASPECT]
+                    ?.let { runCatching { AspectRatioFormat.valueOf(it) }.getOrNull() }
+                    ?: AspectRatioFormat.VERTICAL_9_16,
+                autoSaveEnabled = prefs[Keys.AUTO_SAVE] ?: true,
+                customAlignmentServerUrl = prefs[Keys.CUSTOM_SERVER_URL].orEmpty(),
+                favoriteStyleIds = decodeIdList(prefs[Keys.FAVORITE_STYLE_IDS]),
+                recentStyleIds = decodeIdList(prefs[Keys.RECENT_STYLE_IDS]),
+                githubRepoSlug = prefs[Keys.GITHUB_REPO_SLUG].orEmpty()
+            )
+        }
+
+    fun cachedMandatoryUpdateFlow(
+        currentVersionName: String,
+        currentVersionCode: Int
+    ): Flow<AppUpdateState.UpdateAvailable?> = context.nexaSettingsDataStore.data
+        .catch { exception ->
+            if (exception is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }
+        .map { prefs ->
+            val isMandatory = prefs[Keys.CACHED_REQ_MANDATORY] ?: false
+            if (!isMandatory) return@map null
+            val targetCode = prefs[Keys.CACHED_REQ_VERSION_CODE] ?: 0
+            val targetName = prefs[Keys.CACHED_REQ_VERSION_NAME].orEmpty()
+            val stillOutdated = targetCode > currentVersionCode ||
+                (targetName.isNotBlank() && AppUpdateChecker.isRemoteVersionNewer(currentVersionName, targetName))
+            if (!stillOutdated) return@map null
+            AppUpdateState.UpdateAvailable(
+                currentVersion = currentVersionName,
+                latestVersion = targetName.ifBlank { currentVersionName },
+                latestVersionCode = maxOf(targetCode, currentVersionCode + 1),
+                releaseNotes = prefs[Keys.CACHED_REQ_NOTES].orEmpty()
+                    .ifBlank { "Actualización obligatoria requerida para usar NEXA17." },
+                releaseUrl = prefs[Keys.CACHED_REQ_URL].orEmpty(),
+                isMandatory = true
+            )
+        }
+
+    suspend fun saveMandatoryUpdateCache(update: AppUpdateState.UpdateAvailable) {
+        if (!update.isMandatory) {
+            clearMandatoryUpdateCache()
+            return
+        }
+        context.nexaSettingsDataStore.edit { prefs ->
+            prefs[Keys.CACHED_REQ_MANDATORY] = true
+            prefs[Keys.CACHED_REQ_VERSION_CODE] = update.latestVersionCode
+            prefs[Keys.CACHED_REQ_VERSION_NAME] = update.latestVersion
+            prefs[Keys.CACHED_REQ_NOTES] = update.releaseNotes
+            prefs[Keys.CACHED_REQ_URL] = update.releaseUrl
+        }
+    }
+
+    suspend fun clearMandatoryUpdateCache() {
+        context.nexaSettingsDataStore.edit { prefs ->
+            prefs.remove(Keys.CACHED_REQ_MANDATORY)
+            prefs.remove(Keys.CACHED_REQ_VERSION_CODE)
+            prefs.remove(Keys.CACHED_REQ_VERSION_NAME)
+            prefs.remove(Keys.CACHED_REQ_NOTES)
+            prefs.remove(Keys.CACHED_REQ_URL)
+        }
     }
 
     suspend fun updateSettings(transform: (AppSettings) -> AppSettings) {

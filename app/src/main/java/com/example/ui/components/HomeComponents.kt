@@ -50,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -607,11 +608,15 @@ fun RecentProjectRowCard(
     var menuExpanded by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(16.dp)
 
-    val exportSizeLabel = remember(project.lastExportPath) {
+    val exportSizeLabel by produceState<String?>(initialValue = null, project.lastExportPath) {
         val path = project.lastExportPath
-        if (!path.isNullOrBlank()) {
-            val file = File(path)
-            if (file.exists() && file.length() > 0L) formatFileSize(file.length()) else null
+        value = if (!path.isNullOrBlank()) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val file = File(path)
+                    if (file.exists() && file.length() > 0L) formatFileSize(file.length()) else null
+                }.getOrNull()
+            }
         } else {
             null
         }

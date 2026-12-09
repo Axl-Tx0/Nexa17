@@ -14,6 +14,7 @@ import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
@@ -29,11 +30,18 @@ private const val TAG = "AuthRepository"
 
 class AuthRepository(private val appContext: Context) {
 
-    private val auth: FirebaseAuth = FirebaseAuth.getInstance()
-    private val credentialManager: CredentialManager = CredentialManager.create(appContext)
+    private val auth: FirebaseAuth by lazy {
+        if (FirebaseApp.getApps(appContext).isEmpty()) {
+            FirebaseApp.initializeApp(appContext)
+        }
+        FirebaseAuth.getInstance()
+    }
+    private val credentialManager: CredentialManager by lazy {
+        CredentialManager.create(appContext)
+    }
 
     val currentUser: FirebaseUser?
-        get() = auth.currentUser
+        get() = runCatching { auth.currentUser }.getOrNull()
 
     val authState: Flow<FirebaseUser?> = callbackFlow {
         val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
@@ -72,8 +80,8 @@ class AuthRepository(private val appContext: Context) {
             Result.success(null)
         } catch (_: GetCredentialCancellationException) {
             Result.success(null)
-        } catch (e: Exception) {
-            Log.d(TAG, "Silent Google Sign-In unavailable: ${e.message}")
+        } catch (t: Throwable) {
+            Log.d(TAG, "Silent Google Sign-In unavailable: ${t.message}")
             Result.success(null)
         }
     }
@@ -106,10 +114,10 @@ class AuthRepository(private val appContext: Context) {
             Result.failure(
                 IllegalStateException(e.errorMessage?.toString() ?: "No se pudo iniciar sesión con Google.")
             )
-        } catch (e: Exception) {
-            Log.e(TAG, "Firebase Auth sign-in failed", e)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Firebase Auth sign-in failed", t)
             Result.failure(
-                IllegalStateException(e.localizedMessage ?: "Error al autenticar con Google.")
+                IllegalStateException(t.localizedMessage ?: "Error al autenticar con Google.")
             )
         }
     }
