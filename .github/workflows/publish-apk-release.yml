@@ -90,6 +90,22 @@ jobs:
             echo "Descarga e instala el archivo **NEXA17.apk** (o **NEXA17-v${VERSION_NAME}.apk**)."
           } > release_artifacts/RELEASE_NOTES.md
 
+      - name: Restore google-services.json from GitHub Secrets (if provided)
+        shell: bash
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          if [ ! -f "app/google-services.json" ]; then
+            if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+              printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+              echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
+            else
+              echo "::warning::app/google-services.json no está presente. Agrega GOOGLE_SERVICES_JSON en GitHub Secrets para habilitar Firebase en el APK."
+            fi
+          fi
+
       - name: Prepare signing keystore & build APK
         id: build_apk
         shell: bash
