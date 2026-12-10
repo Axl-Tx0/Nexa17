@@ -5,9 +5,11 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,27 +22,31 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.BrandingWatermark
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Save
+import androidx.compose.material.icons.outlined.ShoppingBasket
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -55,49 +61,48 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.core.AppUpdateChecker
 import com.example.core.AppUpdateState
-import kotlinx.coroutines.launch
 import com.example.domain.model.AppSettings
 import com.example.domain.model.AspectRatioFormat
 import com.example.domain.model.ExportQuality
 import com.example.domain.model.SyncPreference
-import com.example.ui.components.NexaCard
 import com.example.ui.components.NexaPrimaryButton
-import com.example.ui.components.NexaSecondaryButton
-import com.example.ui.components.NexaTopBar
-import com.example.ui.components.SectionHeader
+import com.example.ui.components.SettingsAtmosphericBackground
+import com.example.ui.components.SettingsCardHeaderRow
+import com.example.ui.components.SettingsGlassCard
+import com.example.ui.components.SettingsIconBadge
+import com.example.ui.components.SettingsOutlinedActionPillButton
+import com.example.ui.components.SettingsSegmentPillButton
+import com.example.ui.components.SettingsSyncModeOptionRow
+import com.example.ui.components.SettingsVersionFooterCard
 import com.example.ui.components.formatFileSize
+import com.example.ui.theme.NexaBlueButtonEnd
+import com.example.ui.theme.NexaBlueButtonStart
 import com.example.ui.theme.NexaBrightCyan
 import com.example.ui.theme.NexaElectricBlue
 import com.example.ui.theme.NexaErrorRed
 import com.example.ui.theme.NexaHairlineBorder
-import com.example.ui.theme.NexaHairlineHighlight
 import com.example.ui.theme.NexaIceGray
 import com.example.ui.theme.NexaPureWhite
 import com.example.ui.theme.NexaSkyAccent
 import com.example.ui.theme.NexaSuccessGreen
 import com.example.ui.theme.NexaSurfaceBorder
-import com.example.ui.theme.NexaSurfaceElevated
 import com.example.ui.theme.NexaVoidBlack
+import com.example.ui.theme.SpaceGroteskFamily
 import com.example.ui.viewmodel.NexaAccountUiState
+import kotlinx.coroutines.launch
 
 @Composable
 fun SettingsScreen(
@@ -114,11 +119,15 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val installedVersionName = remember(context) { resolveInstalledVersionName(context) }
+    val installedVersionCode = remember(context) { resolveInstalledVersionCode(context) }
+
     var isPreparingDownload by remember { mutableStateOf(false) }
     var downloadErrorMessage by remember(appUpdateState) { mutableStateOf<String?>(null) }
     var serverUrlDraft by remember(settings.customAlignmentServerUrl) {
         mutableStateOf(settings.customAlignmentServerUrl)
     }
+    var showServerEndpointPanel by remember { mutableStateOf(false) }
     var showAdminPublishPanel by remember { mutableStateOf(false) }
     var adminVersionNameDraft by remember { mutableStateOf(AppUpdateChecker.suggestNextVersionName(BuildConfig.VERSION_NAME)) }
     var adminVersionCodeDraft by remember { mutableStateOf((BuildConfig.VERSION_CODE + 1).toString()) }
@@ -133,29 +142,59 @@ fun SettingsScreen(
         onRefreshCache()
     }
 
-    Scaffold(
-        containerColor = NexaVoidBlack,
-        topBar = {
-            NexaTopBar(
-                title = "Configuración",
-                subtitle = "Motor de sincronización, exportación y privacidad"
-            )
-        }
-    ) { innerPadding ->
+    Box(
+        contentAlignment = Alignment.TopCenter,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(NexaVoidBlack)
+    ) {
+        SettingsAtmosphericBackground(modifier = Modifier.fillMaxSize())
+
         LazyColumn(
             contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = innerPadding.calculateTopPadding() + 8.dp,
-                bottom = innerPadding.calculateBottomPadding() + 28.dp
+                start = 14.dp,
+                end = 14.dp,
+                bottom = 18.dp
             ),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
                 .fillMaxSize()
-                .background(NexaVoidBlack)
+                .widthIn(max = 640.dp)
+                .statusBarsPadding()
                 .testTag("settings_screen")
         ) {
-            // Google Account & Admin / Watermark Status
+            // Top Page Title & Subtitle matching the atmospheric edge-to-edge header
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 2.dp, top = 8.dp, bottom = 2.dp)
+                ) {
+                    Text(
+                        text = "Configuración",
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontFamily = SpaceGroteskFamily,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = NexaPureWhite,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "Motor de sincronización, exportación y privacidad",
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 12.sp
+                        ),
+                        color = Color(0xFFC5D0E0),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // 1. Account & License Card
             if (accountState.currentUser != null) {
                 item {
                     val userEmail = accountState.currentUser.email ?: accountState.profile?.email.orEmpty()
@@ -163,9 +202,13 @@ fun SettingsScreen(
                         ?: accountState.profile?.displayName?.takeIf { it.isNotBlank() }
                         ?: userEmail.substringBefore('@')
                     val isAdmin = accountState.isAdmin
+                    val accentBorderColor = if (isAdmin) NexaSuccessGreen else NexaBrightCyan
 
-                    NexaCard(highlighted = isAdmin) {
-                        SectionHeader(
+                    SettingsGlassCard(
+                        contentPadding = PaddingValues(horizontal = 13.dp, vertical = 11.dp)
+                    ) {
+                        SettingsCardHeaderRow(
+                            icon = Icons.Outlined.Person,
                             title = "Cuenta y licencia",
                             subtitle = if (isAdmin) {
                                 "Administrador verificado · Exportación MP4 sin marca de agua"
@@ -173,56 +216,111 @@ fun SettingsScreen(
                                 "Usuario estándar · Pequeña marca de agua \"Nexa17\" abajo a la izquierda"
                             }
                         )
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(9.dp))
+
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = NexaSurfaceElevated,
-                            border = BorderStroke(
-                                1.dp,
-                                if (isAdmin) NexaSuccessGreen.copy(alpha = 0.55f) else NexaBrightCyan.copy(alpha = 0.45f)
-                            ),
+                            color = Color(0xFF080E19),
+                            border = BorderStroke(1.dp, accentBorderColor.copy(alpha = 0.68f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.padding(12.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                             ) {
                                 Icon(
-                                    imageVector = if (isAdmin) Icons.Default.AdminPanelSettings else Icons.AutoMirrored.Filled.BrandingWatermark,
+                                    imageVector = Icons.Default.VerifiedUser,
                                     contentDescription = null,
-                                    tint = if (isAdmin) NexaSuccessGreen else NexaBrightCyan,
-                                    modifier = Modifier.size(28.dp)
+                                    tint = accentBorderColor,
+                                    modifier = Modifier.size(26.dp)
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = userName,
-                                        style = MaterialTheme.typography.titleSmall,
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        ),
                                         color = NexaPureWhite,
-                                        fontWeight = FontWeight.Bold
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     if (userEmail.isNotBlank()) {
                                         Text(
                                             text = userEmail,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = NexaIceGray
+                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                                            color = Color(0xFFC5D0E0),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = if (isAdmin) "ROL ADMIN (AXL) · LIMPIO" else "MARCA DE AGUA: Nexa17",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isAdmin) NexaSuccessGreen else NexaBrightCyan,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                                    Spacer(modifier = Modifier.height(5.dp))
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(
+                                                    if (isAdmin) Color(0xFF0B8A5B) else NexaElectricBlue.copy(alpha = 0.25f)
+                                                )
+                                                .border(
+                                                    width = 1.dp,
+                                                    color = accentBorderColor.copy(alpha = 0.85f),
+                                                    shape = RoundedCornerShape(999.dp)
+                                                )
+                                                .then(
+                                                    if (isAdmin) {
+                                                        Modifier.clickable { showAdminPublishPanel = !showAdminPublishPanel }
+                                                    } else {
+                                                        Modifier
+                                                    }
+                                                )
+                                                .padding(horizontal = 10.dp, vertical = 3.dp)
+                                        ) {
+                                            Text(
+                                                text = if (isAdmin) "ROL ADMIN (AXL)" else "USUARIO ESTÁNDAR",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                ),
+                                                color = Color.White
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(Color(0xFF141E2E))
+                                                .border(
+                                                    width = 1.dp,
+                                                    color = NexaHairlineBorder,
+                                                    shape = RoundedCornerShape(999.dp)
+                                                )
+                                                .padding(horizontal = 10.dp, vertical = 3.dp)
+                                        ) {
+                                            Text(
+                                                text = if (isAdmin) "LIMPIO" else "MARCA: Nexa17",
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.SemiBold
+                                                ),
+                                                color = Color(0xFFDCE5F2)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
-                        Spacer(modifier = Modifier.height(10.dp))
-                        NexaSecondaryButton(
+
+                        Spacer(modifier = Modifier.height(9.dp))
+
+                        SettingsOutlinedActionPillButton(
                             text = "Cerrar sesión",
                             icon = Icons.AutoMirrored.Filled.Logout,
                             onClick = onSignOut,
+                            heightDp = 40,
                             testTagName = "settings_sign_out_button",
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -230,110 +328,148 @@ fun SettingsScreen(
                 }
             }
 
-            // Sync Engine Mode
+            // 2. Sync Engine Mode Card
             item {
-                NexaCard {
-                    SectionHeader(
+                SettingsGlassCard(
+                    contentPadding = PaddingValues(horizontal = 13.dp, vertical = 11.dp)
+                ) {
+                    SettingsCardHeaderRow(
+                        icon = Icons.Outlined.CloudUpload,
                         title = "Modo de sincronización",
                         subtitle = "Controla cómo trabaja NEXA17 online y offline"
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Spacer(modifier = Modifier.height(9.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                         SyncPreference.entries.forEach { pref ->
-                            val selected = settings.syncPreference == pref
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (selected) NexaElectricBlue.copy(alpha = 0.22f) else NexaSurfaceElevated,
-                                border = BorderStroke(
-                                    if (selected) 1.5.dp else 1.dp,
-                                    if (selected) NexaBrightCyan else NexaSurfaceBorder
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable {
-                                        onUpdateSettings { it.copy(syncPreference = pref) }
-                                    }
-                                    .testTag("settings_sync_${pref.name}")
-                            ) {
-                                Column(modifier = Modifier.padding(12.dp)) {
-                                    Text(
-                                        text = pref.label,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = if (selected) NexaBrightCyan else NexaPureWhite,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = pref.description,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = NexaIceGray
-                                    )
-                                }
+                            SettingsSyncModeOptionRow(
+                                preference = pref,
+                                selected = settings.syncPreference == pref,
+                                onClick = { onUpdateSettings { it.copy(syncPreference = pref) } },
+                                modifier = Modifier.testTag("settings_sync_${pref.name}")
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 3. Default Project Format & Export Quality Card
+            item {
+                SettingsGlassCard(
+                    contentPadding = PaddingValues(horizontal = 13.dp, vertical = 11.dp)
+                ) {
+                    SettingsCardHeaderRow(
+                        icon = Icons.Default.Tune,
+                        title = "Valores predeterminados",
+                        subtitle = "Aplicados al crear nuevos proyectos"
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Formato de proyecto row
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Formato de proyecto",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = NexaPureWhite,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(0.92f)
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1.08f)
+                        ) {
+                            AspectRatioFormat.entries.forEach { fmt ->
+                                SettingsSegmentPillButton(
+                                    text = fmt.ratioLabel,
+                                    selected = settings.defaultAspectRatio == fmt,
+                                    onClick = { onUpdateSettings { it.copy(defaultAspectRatio = fmt) } },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // Calidad de exportación (MP4) row
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Calidad de exportación (MP4)",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = NexaPureWhite,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(0.92f)
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1.08f)
+                        ) {
+                            ExportQuality.entries.forEach { q ->
+                                val itemWeight = if (q == ExportQuality.FULL_HD_1080P) 1.24f else 0.86f
+                                SettingsSegmentPillButton(
+                                    text = q.label,
+                                    selected = settings.defaultQuality == q,
+                                    onClick = { onUpdateSettings { it.copy(defaultQuality = q) } },
+                                    modifier = Modifier.weight(itemWeight)
+                                )
                             }
                         }
                     }
                 }
             }
 
-            // Default Export Quality & Aspect Ratio
+            // 4. Auto-save Standalone Card
             item {
-                NexaCard {
-                    SectionHeader(
-                        title = "Valores predeterminados",
-                        subtitle = "Aplicados al crear nuevos proyectos"
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text("Calidad MP4", style = MaterialTheme.typography.labelLarge, color = NexaPureWhite)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        ExportQuality.entries.forEach { q ->
-                            FilterChip(
-                                selected = settings.defaultQuality == q,
-                                onClick = { onUpdateSettings { it.copy(defaultQuality = q) } },
-                                label = { Text(q.label) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = NexaElectricBlue,
-                                    selectedLabelColor = NexaPureWhite
-                                ),
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text("Formato", style = MaterialTheme.typography.labelLarge, color = NexaPureWhite)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        AspectRatioFormat.entries.forEach { fmt ->
-                            FilterChip(
-                                selected = settings.defaultAspectRatio == fmt,
-                                onClick = { onUpdateSettings { it.copy(defaultAspectRatio = fmt) } },
-                                label = { Text(fmt.ratioLabel) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = NexaElectricBlue,
-                                    selectedLabelColor = NexaPureWhite
-                                ),
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
+                SettingsGlassCard(
+                    contentPadding = PaddingValues(horizontal = 13.dp, vertical = 10.dp)
+                ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
+                        SettingsIconBadge(icon = Icons.Outlined.Save)
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Guardado automático", style = MaterialTheme.typography.titleMedium, color = NexaPureWhite)
-                            Text("Guarda cada cambio al instante en Room local", style = MaterialTheme.typography.bodySmall, color = NexaIceGray)
+                            Text(
+                                text = "Guardado automático",
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = NexaPureWhite
+                            )
+                            Text(
+                                text = "Guarda cada cambio al instante en Room local",
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                color = NexaIceGray,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         Switch(
                             checked = settings.autoSaveEnabled,
                             onCheckedChange = { enabled -> onUpdateSettings { it.copy(autoSaveEnabled = enabled) } },
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = NexaPureWhite,
-                                checkedTrackColor = NexaElectricBlue
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = NexaElectricBlue,
+                                uncheckedThumbColor = NexaIceGray,
+                                uncheckedTrackColor = Color(0xFF141E30),
+                                uncheckedBorderColor = NexaHairlineBorder
                             ),
                             modifier = Modifier.testTag("settings_autosave_switch")
                         )
@@ -341,77 +477,218 @@ fun SettingsScreen(
                 }
             }
 
-            // Optional Self-Hosted Forced Alignment API Endpoint (No private keys in APK)
+            // 5. Optional Custom Alignment Server Standalone Expandable Card
             item {
-                NexaCard {
-                    SectionHeader(
-                        title = "Servidor propio de alineación (opcional)",
-                        subtitle = "Conecta tu API REST WhisperX/MFA (POST multipart: audio, lyrics)"
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = serverUrlDraft,
-                        onValueChange = { serverUrlDraft = it },
-                        placeholder = { Text("https://tu-servidor.com/api/v1/align", color = NexaIceGray.copy(alpha = 0.55f)) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = NexaBrightCyan,
-                            unfocusedBorderColor = NexaSurfaceBorder,
-                            focusedTextColor = NexaPureWhite,
-                            unfocusedTextColor = NexaPureWhite
-                        ),
+                val chevronRotation by animateFloatAsState(
+                    targetValue = if (showServerEndpointPanel) 90f else 0f,
+                    label = "server_chevron"
+                )
+                SettingsGlassCard(
+                    contentPadding = PaddingValues(horizontal = 13.dp, vertical = 10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("settings_custom_server_input")
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    NexaSecondaryButton(
-                        text = "Guardar endpoint",
-                        icon = Icons.Default.Save,
-                        onClick = {
-                            onUpdateSettings { it.copy(customAlignmentServerUrl = serverUrlDraft.trim()) }
-                        },
-                        testTagName = "settings_save_server_button",
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { showServerEndpointPanel = !showServerEndpointPanel }
+                    ) {
+                        SettingsIconBadge(icon = Icons.Default.Link)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Servidor propio de alineación (opcional)",
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = NexaPureWhite,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (settings.customAlignmentServerUrl.isNotBlank()) {
+                                    settings.customAlignmentServerUrl
+                                } else {
+                                    "Conecta tu API REST WhisperX/MFA (POST multipart: audio, lyrics)"
+                                },
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                color = if (settings.customAlignmentServerUrl.isNotBlank()) NexaSkyAccent else NexaIceGray,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "Configurar servidor",
+                            tint = NexaPureWhite,
+                            modifier = Modifier
+                                .size(22.dp)
+                                .rotate(chevronRotation)
+                        )
+                    }
+
+                    AnimatedVisibility(visible = showServerEndpointPanel) {
+                        Column {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedTextField(
+                                value = serverUrlDraft,
+                                onValueChange = { serverUrlDraft = it },
+                                placeholder = {
+                                    Text(
+                                        "https://tu-servidor.com/api/v1/align",
+                                        color = NexaIceGray.copy(alpha = 0.55f)
+                                    )
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = NexaBrightCyan,
+                                    unfocusedBorderColor = NexaSurfaceBorder,
+                                    focusedTextColor = NexaPureWhite,
+                                    unfocusedTextColor = NexaPureWhite
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_custom_server_input")
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            SettingsOutlinedActionPillButton(
+                                text = "Guardar endpoint",
+                                icon = Icons.Default.Save,
+                                onClick = {
+                                    onUpdateSettings { it.copy(customAlignmentServerUrl = serverUrlDraft.trim()) }
+                                    showServerEndpointPanel = false
+                                },
+                                heightDp = 40,
+                                testTagName = "settings_save_server_button",
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
                 }
             }
 
-            // Real Cache Management
+            // 6. Temporary Storage / Cache Cleanup Standalone Compact Card
             item {
-                NexaCard {
-                    SectionHeader(
-                        title = "Almacenamiento temporal",
-                        subtitle = "Caché actual: ${formatFileSize(cacheSizeBytes)}"
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    NexaSecondaryButton(
-                        text = "Limpiar caché temporal",
-                        icon = Icons.Default.CleaningServices,
-                        onClick = onClearCache,
-                        testTagName = "settings_clear_cache_button",
+                SettingsGlassCard(
+                    contentPadding = PaddingValues(horizontal = 13.dp, vertical = 10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxWidth()
-                    )
+                    ) {
+                        SettingsIconBadge(icon = Icons.Outlined.ShoppingBasket)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Almacenamiento temporal",
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = NexaPureWhite,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Caché actual: ${formatFileSize(cacheSizeBytes)}",
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                color = NexaIceGray,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        SettingsOutlinedActionPillButton(
+                            text = "Limpiar caché",
+                            icon = Icons.Outlined.Delete,
+                            onClick = onClearCache,
+                            heightDp = 36,
+                            testTagName = "settings_clear_cache_button"
+                        )
+                    }
                 }
             }
 
-            // Automatic 1-Tap In-App Update Detection
+            // 7. NEXA17 Updates Standalone Card (with dynamic status + admin publish drawer)
             item {
-                NexaCard(highlighted = appUpdateState is AppUpdateState.UpdateAvailable) {
-                    SectionHeader(
-                        title = "Actualizaciones de NEXA17",
-                        subtitle = "Versión instalada: v${BuildConfig.VERSION_NAME} (Compilación ${BuildConfig.VERSION_CODE}) · Detección automática"
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    NexaPrimaryButton(
-                        text = if (appUpdateState is AppUpdateState.Checking) "BUSCANDO ACTUALIZACIÓN..." else "BUSCAR ACTUALIZACIONES",
-                        icon = Icons.Default.SystemUpdate,
-                        enabled = appUpdateState !is AppUpdateState.Checking,
-                        onClick = onCheckForUpdates,
-                        testTagName = "settings_check_updates_button",
+                SettingsGlassCard(
+                    highlighted = appUpdateState is AppUpdateState.UpdateAvailable,
+                    contentPadding = PaddingValues(horizontal = 13.dp, vertical = 10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxWidth()
-                    )
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .then(
+                                    if (accountState.isAdmin) {
+                                        Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { showAdminPublishPanel = !showAdminPublishPanel }
+                                            .testTag("settings_admin_toggle_publish")
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                        ) {
+                            SettingsIconBadge(icon = Icons.Default.Download)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Actualizaciones de NEXA17",
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = NexaPureWhite,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "Versión instalada: v$installedVersionName (Compilación $installedVersionCode) · Detección automática",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = 10.5.sp,
+                                        lineHeight = 13.5.sp
+                                    ),
+                                    color = NexaIceGray,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        val isChecking = appUpdateState is AppUpdateState.Checking
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    Brush.horizontalGradient(
+                                        if (isChecking) listOf(NexaSurfaceBorder, NexaSurfaceBorder)
+                                        else listOf(NexaBlueButtonStart, NexaBlueButtonEnd)
+                                    )
+                                )
+                                .clickable(enabled = !isChecking, onClick = onCheckForUpdates)
+                                .testTag("settings_check_updates_button")
+                                .padding(horizontal = 13.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = if (isChecking) "Buscando..." else "Buscar\nactualizaciones",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontSize = 11.sp,
+                                    lineHeight = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = Color.White,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
 
                     when (appUpdateState) {
                         AppUpdateState.Idle -> Unit
@@ -424,7 +701,7 @@ fun SettingsScreen(
                                 CircularProgressIndicator(
                                     color = NexaBrightCyan,
                                     strokeWidth = 2.dp,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                                 Text(
                                     text = "Comprobando versión más reciente...",
@@ -444,9 +721,9 @@ fun SettingsScreen(
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.padding(12.dp)
+                                    modifier = Modifier.padding(10.dp)
                                 ) {
-                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = NexaSuccessGreen)
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = NexaSuccessGreen, modifier = Modifier.size(18.dp))
                                     Text(
                                         text = "NEXA17 está al día (v${appUpdateState.currentVersion.removePrefix("v").removePrefix("V")} · última versión v${appUpdateState.latestVersion.removePrefix("v").removePrefix("V")}).",
                                         style = MaterialTheme.typography.bodySmall,
@@ -539,9 +816,9 @@ fun SettingsScreen(
                                 Row(
                                     verticalAlignment = Alignment.Top,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.padding(12.dp)
+                                    modifier = Modifier.padding(10.dp)
                                 ) {
-                                    Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = NexaErrorRed)
+                                    Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = NexaErrorRed, modifier = Modifier.size(18.dp))
                                     Text(
                                         text = appUpdateState.message,
                                         style = MaterialTheme.typography.bodySmall,
@@ -552,21 +829,21 @@ fun SettingsScreen(
                         }
                     }
 
-                    if (accountState.isAdmin) {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        NexaSecondaryButton(
-                            text = if (showAdminPublishPanel) "Ocultar panel Admin de versiones" else "Admin · Publicar nueva versión",
-                            icon = Icons.Default.AdminPanelSettings,
-                            onClick = { showAdminPublishPanel = !showAdminPublishPanel },
-                            testTagName = "settings_admin_toggle_publish",
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        if (showAdminPublishPanel) {
-                            Spacer(modifier = Modifier.height(10.dp))
+                    // Admin publish controls (revealed on tap of Actualizaciones card or ROL ADMIN badge)
+                    AnimatedVisibility(visible = accountState.isAdmin && showAdminPublishPanel) {
+                        Column {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = "Panel Admin · Publicar nueva versión",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = NexaSkyAccent,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
                             OutlinedTextField(
                                 value = adminVersionNameDraft,
                                 onValueChange = { adminVersionNameDraft = it },
-                                label = { Text("Nueva versión (ej. 1.1)", color = NexaIceGray) },
+                                label = { Text("Nueva versión (ej. 1.3)", color = NexaIceGray) },
                                 singleLine = true,
                                 shape = RoundedCornerShape(12.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
@@ -583,7 +860,7 @@ fun SettingsScreen(
                             OutlinedTextField(
                                 value = adminVersionCodeDraft,
                                 onValueChange = { ch -> adminVersionCodeDraft = ch.filter { it.isDigit() } },
-                                label = { Text("Código de compilación (ej. 2)", color = NexaIceGray) },
+                                label = { Text("Código de compilación (ej. 5)", color = NexaIceGray) },
                                 singleLine = true,
                                 shape = RoundedCornerShape(12.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
@@ -617,7 +894,7 @@ fun SettingsScreen(
                             OutlinedTextField(
                                 value = adminReleaseUrlDraft,
                                 onValueChange = { adminReleaseUrlDraft = it },
-                                label = { Text("Enlace HTTPS de descarga / Play Store (opcional)", color = NexaIceGray) },
+                                label = { Text("Enlace HTTPS de descarga (opcional)", color = NexaIceGray) },
                                 placeholder = { Text("https://...", color = NexaIceGray.copy(alpha = 0.55f)) },
                                 singleLine = true,
                                 shape = RoundedCornerShape(12.dp),
@@ -635,7 +912,7 @@ fun SettingsScreen(
                             OutlinedTextField(
                                 value = adminRepoSlugDraft,
                                 onValueChange = { adminRepoSlugDraft = it },
-                                label = { Text("Repo GitHub automático (opcional, usuario/repo)", color = NexaIceGray) },
+                                label = { Text("Repo GitHub automático (usuario/repo)", color = NexaIceGray) },
                                 singleLine = true,
                                 shape = RoundedCornerShape(12.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
@@ -671,7 +948,7 @@ fun SettingsScreen(
                                     checked = adminMandatoryDraft,
                                     onCheckedChange = { adminMandatoryDraft = it },
                                     colors = SwitchDefaults.colors(
-                                        checkedThumbColor = NexaPureWhite,
+                                        checkedThumbColor = Color.White,
                                         checkedTrackColor = NexaElectricBlue
                                     ),
                                     modifier = Modifier.testTag("settings_admin_mandatory_switch")
@@ -700,11 +977,8 @@ fun SettingsScreen(
                 }
             }
 
-            // Footer card with dynamically resolved installed package version
+            // 8. Footer Card with dynamic installed version & technological wave finish
             item {
-                val installedVersionName = remember(context) {
-                    resolveInstalledVersionName(context)
-                }
                 SettingsVersionFooterCard(
                     installedVersionName = installedVersionName
                 )
@@ -732,249 +1006,19 @@ private fun resolveInstalledVersionName(context: Context): String {
         .removePrefix("V")
 }
 
-@Composable
-private fun SettingsVersionFooterCard(
-    installedVersionName: String,
-    modifier: Modifier = Modifier
-) {
-    val cardShape = RoundedCornerShape(20.dp)
-    Surface(
-        shape = cardShape,
-        color = Color.Transparent,
-        border = BorderStroke(
-            width = 1.dp,
-            brush = Brush.verticalGradient(
-                listOf(
-                    NexaHairlineHighlight.copy(alpha = 0.50f),
-                    NexaHairlineBorder.copy(alpha = 0.78f)
-                )
+private fun resolveInstalledVersionCode(context: Context): Long {
+    val packageCode = runCatching {
+        @Suppress("DEPRECATION")
+        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.packageManager.getPackageInfo(
+                context.packageName,
+                PackageManager.PackageInfoFlags.of(0)
             )
-        ),
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(cardShape)
-            .testTag("settings_footer_card")
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Canvas(
-                modifier = Modifier.matchParentSize()
-            ) {
-                val w = size.width
-                val h = size.height
-
-                // Deep dark navy base gradient
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.0f to Color(0xFF0A111F),
-                            0.55f to Color(0xFF060C18),
-                            1.0f to Color(0xFF040812)
-                        )
-                    )
-                )
-
-                // Soft central atmospheric blue glow behind version text
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            NexaElectricBlue.copy(alpha = 0.14f),
-                            Color.Transparent
-                        ),
-                        center = Offset(w * 0.50f, h * 0.42f),
-                        radius = w * 0.48f
-                    ),
-                    radius = w * 0.48f,
-                    center = Offset(w * 0.50f, h * 0.42f)
-                )
-
-                // Bottom-left layered technological blue waves
-                val leftWaveOuter = Path().apply {
-                    moveTo(0f, h * 0.34f)
-                    cubicTo(w * 0.11f, h * 0.56f, w * 0.24f, h * 0.80f, w * 0.42f, h)
-                    lineTo(0f, h)
-                    close()
-                }
-                drawPath(
-                    path = leftWaveOuter,
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            NexaElectricBlue.copy(alpha = 0.28f),
-                            NexaSkyAccent.copy(alpha = 0.14f),
-                            Color.Transparent
-                        ),
-                        start = Offset(0f, h * 0.45f),
-                        end = Offset(w * 0.42f, h)
-                    )
-                )
-
-                val leftWaveInner = Path().apply {
-                    moveTo(0f, h * 0.52f)
-                    cubicTo(w * 0.10f, h * 0.72f, w * 0.20f, h * 0.86f, w * 0.33f, h)
-                    lineTo(0f, h)
-                    close()
-                }
-                drawPath(
-                    path = leftWaveInner,
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            NexaSkyAccent.copy(alpha = 0.24f),
-                            NexaElectricBlue.copy(alpha = 0.10f),
-                            Color.Transparent
-                        ),
-                        start = Offset(0f, h * 0.60f),
-                        end = Offset(w * 0.33f, h)
-                    )
-                )
-
-                val leftRibbon = Path().apply {
-                    moveTo(0f, h * 0.48f)
-                    cubicTo(w * 0.12f, h * 0.66f, w * 0.21f, h * 0.84f, w * 0.36f, h)
-                }
-                drawPath(
-                    path = leftRibbon,
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            NexaBrightCyan.copy(alpha = 0.42f),
-                            NexaElectricBlue.copy(alpha = 0.18f),
-                            Color.Transparent
-                        ),
-                        start = Offset(0f, h * 0.48f),
-                        end = Offset(w * 0.36f, h)
-                    ),
-                    style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
-                )
-
-                // Bottom-right layered technological blue waves
-                val rightWaveOuter = Path().apply {
-                    moveTo(w, h * 0.34f)
-                    cubicTo(w * 0.89f, h * 0.56f, w * 0.76f, h * 0.80f, w * 0.58f, h)
-                    lineTo(w, h)
-                    close()
-                }
-                drawPath(
-                    path = rightWaveOuter,
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            NexaElectricBlue.copy(alpha = 0.28f),
-                            NexaSkyAccent.copy(alpha = 0.14f),
-                            Color.Transparent
-                        ),
-                        start = Offset(w, h * 0.45f),
-                        end = Offset(w * 0.58f, h)
-                    )
-                )
-
-                val rightWaveInner = Path().apply {
-                    moveTo(w, h * 0.52f)
-                    cubicTo(w * 0.90f, h * 0.72f, w * 0.80f, h * 0.86f, w * 0.67f, h)
-                    lineTo(w, h)
-                    close()
-                }
-                drawPath(
-                    path = rightWaveInner,
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            NexaSkyAccent.copy(alpha = 0.24f),
-                            NexaElectricBlue.copy(alpha = 0.10f),
-                            Color.Transparent
-                        ),
-                        start = Offset(w, h * 0.60f),
-                        end = Offset(w * 0.67f, h)
-                    )
-                )
-
-                val rightRibbon = Path().apply {
-                    moveTo(w, h * 0.48f)
-                    cubicTo(w * 0.88f, h * 0.66f, w * 0.79f, h * 0.84f, w * 0.64f, h)
-                }
-                drawPath(
-                    path = rightRibbon,
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            NexaBrightCyan.copy(alpha = 0.42f),
-                            NexaElectricBlue.copy(alpha = 0.18f),
-                            Color.Transparent
-                        ),
-                        start = Offset(w, h * 0.48f),
-                        end = Offset(w * 0.64f, h)
-                    ),
-                    style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
-                )
-            }
-
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 22.dp)
-            ) {
-                Text(
-                    text = buildAnnotatedString {
-                        withStyle(SpanStyle(color = NexaPureWhite, fontWeight = FontWeight.Bold)) {
-                            append("Versión ")
-                        }
-                        withStyle(SpanStyle(color = NexaSkyAccent, fontWeight = FontWeight.Bold)) {
-                            append(installedVersionName)
-                        }
-                    },
-                    style = MaterialTheme.typography.headlineSmall.copy(
-                        fontSize = 22.sp,
-                        letterSpacing = 0.3.sp
-                    ),
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.testTag("settings_footer_version")
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(26.dp)
-                            .height(1.dp)
-                            .background(
-                                Brush.horizontalGradient(
-                                    listOf(Color.Transparent, NexaIceGray.copy(alpha = 0.72f))
-                                )
-                            )
-                    )
-                    Text(
-                        text = "DERECHOS RESERVADOS POR NEXA17®",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            letterSpacing = 0.85.sp
-                        ),
-                        color = NexaPureWhite.copy(alpha = 0.88f),
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .testTag("settings_footer_copyright")
-                    )
-                    Box(
-                        modifier = Modifier
-                            .width(26.dp)
-                            .height(1.dp)
-                            .background(
-                                Brush.horizontalGradient(
-                                    listOf(NexaIceGray.copy(alpha = 0.72f), Color.Transparent)
-                                )
-                            )
-                    )
-                }
-            }
+        } else {
+            context.packageManager.getPackageInfo(context.packageName, 0)
         }
-    }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode else info.versionCode.toLong()
+    }.getOrNull()
+
+    return packageCode?.takeIf { it > 0L } ?: BuildConfig.VERSION_CODE.toLong()
 }
