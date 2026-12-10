@@ -95,13 +95,17 @@ class SettingsDataStore(private val context: Context) {
             if (!isMandatory) return@map null
             val targetCode = prefs[Keys.CACHED_REQ_VERSION_CODE] ?: 0
             val targetName = prefs[Keys.CACHED_REQ_VERSION_NAME].orEmpty()
-            val stillOutdated = targetCode > currentVersionCode ||
-                (targetName.isNotBlank() && AppUpdateChecker.isRemoteVersionNewer(currentVersionName, targetName))
+            val stillOutdated = AppUpdateChecker.isUpdateRequired(
+                currentVersionName = currentVersionName,
+                currentVersionCode = currentVersionCode,
+                remoteVersionName = targetName,
+                remoteVersionCode = targetCode
+            )
             if (!stillOutdated) return@map null
             AppUpdateState.UpdateAvailable(
                 currentVersion = currentVersionName,
                 latestVersion = targetName.ifBlank { currentVersionName },
-                latestVersionCode = maxOf(targetCode, currentVersionCode + 1),
+                latestVersionCode = if (targetCode > 0) targetCode else currentVersionCode + 1,
                 releaseNotes = prefs[Keys.CACHED_REQ_NOTES].orEmpty()
                     .ifBlank { "Actualización obligatoria requerida para usar NEXA17." },
                 releaseUrl = prefs[Keys.CACHED_REQ_URL].orEmpty(),

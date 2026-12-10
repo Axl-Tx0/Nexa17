@@ -209,6 +209,11 @@ fun MandatoryUpdateBlockingOverlay(
                                 color = NexaPureWhite,
                                 fontWeight = FontWeight.Bold
                             )
+                            Text(
+                                text = "Comp. ${BuildConfig.VERSION_CODE}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = NexaIceGray.copy(alpha = 0.78f)
+                            )
                         }
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowForward,
@@ -227,6 +232,11 @@ fun MandatoryUpdateBlockingOverlay(
                                 style = MaterialTheme.typography.titleMedium,
                                 color = NexaBrightCyan,
                                 fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Comp. ${update.latestVersionCode}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = NexaBrightCyan.copy(alpha = 0.80f)
                             )
                         }
                     }

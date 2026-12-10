@@ -120,7 +120,7 @@ fun SettingsScreen(
         mutableStateOf(settings.customAlignmentServerUrl)
     }
     var showAdminPublishPanel by remember { mutableStateOf(false) }
-    var adminVersionNameDraft by remember { mutableStateOf(BuildConfig.VERSION_NAME) }
+    var adminVersionNameDraft by remember { mutableStateOf(AppUpdateChecker.suggestNextVersionName(BuildConfig.VERSION_NAME)) }
     var adminVersionCodeDraft by remember { mutableStateOf((BuildConfig.VERSION_CODE + 1).toString()) }
     var adminReleaseNotesDraft by remember { mutableStateOf("Mejoras de rendimiento y correcciones en NEXA17.") }
     var adminReleaseUrlDraft by remember { mutableStateOf("") }

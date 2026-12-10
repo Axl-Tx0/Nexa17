@@ -112,6 +112,38 @@ object AppUpdateChecker {
         return false
     }
 
+    /**
+     * Canonical update-necessity rule:
+     * - If remoteVersionName contains a valid semantic version (e.g. "1.2", "v1.3"), only prompt
+     *   an update when remoteVersionName is strictly newer than currentVersionName. This prevents
+     *   an infinite "v1.2 -> v1.2" loop if latestVersionCode in Firestore was published higher
+     *   than the APK's BuildConfig.VERSION_CODE for the same release.
+     * - Falls back to numeric versionCode comparison only when remoteVersionName is blank/unparseable.
+     */
+    fun isUpdateRequired(
+        currentVersionName: String,
+        currentVersionCode: Int,
+        remoteVersionName: String,
+        remoteVersionCode: Int
+    ): Boolean {
+        val cleanRemote = remoteVersionName.trim()
+        if (parseVersionNumbers(cleanRemote).isNotEmpty()) {
+            return isRemoteVersionNewer(currentVersionName, cleanRemote)
+        }
+        return remoteVersionCode > currentVersionCode
+    }
+
+    /**
+     * Suggests the next bumped semantic version string (e.g. "1.3" -> "1.4") for Admin publishing.
+     */
+    fun suggestNextVersionName(currentVersionName: String): String {
+        val parts = parseVersionNumbers(currentVersionName)
+        if (parts.isEmpty()) return "1.1"
+        val bumped = parts.toMutableList()
+        bumped[bumped.lastIndex] = bumped.last() + 1
+        return bumped.joinToString(".")
+    }
+
     private fun parseVersionNumbers(raw: String): List<Int> {
         val cleaned = raw.trim().removePrefix("v").removePrefix("V")
             .substringBefore('-')
@@ -171,8 +203,18 @@ object AppUpdateChecker {
         return extractDirectAssetUrl(root)
     }
 
+    private val githubLatestGenericAssetRegex = Regex(
+        """^https://(?:www\.)?github\.com/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/releases/latest/download/([^/?#]+)$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val versionedApkAssetRegex = Regex(
+        """-v?\d+(?:\.\d+)+.*\.apk$""",
+        RegexOption.IGNORE_CASE
+    )
+
     private fun extractDirectAssetUrl(releaseJson: JsonObject): String {
         val assets = releaseJson["assets"] as? JsonArray ?: return ""
+        var firstApkAssetUrl = ""
         var firstFallbackAssetUrl = ""
         for (element in assets) {
             val asset = element as? JsonObject ?: continue
@@ -181,21 +223,29 @@ object AppUpdateChecker {
                 asset["browser_download_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
             )
             if (downloadUrl.isBlank()) continue
-            if (name.endsWith(".apk", ignoreCase = true) ||
+            val isApk = name.endsWith(".apk", ignoreCase = true) ||
                 downloadUrl.endsWith(".apk", ignoreCase = true)
-            ) {
-                return downloadUrl
+            if (isApk) {
+                if (versionedApkAssetRegex.containsMatchIn(name) ||
+                    versionedApkAssetRegex.containsMatchIn(downloadUrl)
+                ) {
+                    return downloadUrl
+                }
+                if (firstApkAssetUrl.isBlank()) {
+                    firstApkAssetUrl = downloadUrl
+                }
             }
             if (firstFallbackAssetUrl.isBlank()) {
                 firstFallbackAssetUrl = downloadUrl
             }
         }
-        return firstFallbackAssetUrl
+        return firstApkAssetUrl.ifBlank { firstFallbackAssetUrl }
     }
 
     /**
      * Resolves a release URL (or GitHub repo slug) into a direct file download URL when possible,
-     * querying the GitHub Releases API if the URL points to a GitHub release web page.
+     * querying the GitHub Releases API if the URL points to a GitHub release web page or a
+     * generic `/releases/latest/download/...` alias (so downloads get unique versioned filenames).
      */
     suspend fun resolveDirectDownloadUrl(
         rawReleaseUrl: String,
@@ -203,6 +253,15 @@ object AppUpdateChecker {
         currentVersionName: String = "1.0"
     ): String = withContext(Dispatchers.IO) {
         val normalized = normalizeDirectDownloadUrl(rawReleaseUrl)
+
+        githubLatestGenericAssetRegex.find(normalized)?.let { match ->
+            val owner = match.groupValues[1]
+            val repo = match.groupValues[2]
+            val resolvedAsset = fetchGithubReleaseAssetUrl("$owner/$repo", tag = "", currentVersionName = currentVersionName)
+            if (resolvedAsset.isNotBlank()) return@withContext resolvedAsset
+            return@withContext normalized
+        }
+
         if (normalized.endsWith(".apk", ignoreCase = true) ||
             normalized.contains("/releases/download/", ignoreCase = true) ||
             normalized.contains("drive.google.com/uc?", ignoreCase = true) ||
@@ -278,7 +337,8 @@ object AppUpdateChecker {
                     return@addSnapshotListener
                 }
                 val docCode = snapshot.getLong("latestVersionCode")?.toInt() ?: currentVersionCode
-                val docName = snapshot.getString("latestVersionName")?.trim().orEmpty().ifBlank { currentVersionName }
+                val rawDocName = snapshot.getString("latestVersionName")?.trim().orEmpty()
+                val docName = rawDocName.ifBlank { currentVersionName }
                 val docNotes = snapshot.getString("releaseNotes")?.trim().orEmpty()
                 val docUrl = normalizeDirectDownloadUrl(snapshot.getString("releaseUrl").orEmpty())
                 val docSlug = normalizeRepoSlug(snapshot.getString("githubRepoSlug").orEmpty()).orEmpty()
@@ -286,13 +346,18 @@ object AppUpdateChecker {
                 val resolvedUrl = docUrl.ifBlank {
                     if (docSlug.isNotBlank()) "https://github.com/$docSlug/releases/latest" else ""
                 }
-                val isNewer = docCode > currentVersionCode || isRemoteVersionNewer(currentVersionName, docName)
+                val isNewer = isUpdateRequired(
+                    currentVersionName = currentVersionName,
+                    currentVersionCode = currentVersionCode,
+                    remoteVersionName = rawDocName,
+                    remoteVersionCode = docCode
+                )
                 if (isNewer) {
                     trySend(
                         AppUpdateState.UpdateAvailable(
                             currentVersion = currentVersionName,
                             latestVersion = docName,
-                            latestVersionCode = maxOf(docCode, currentVersionCode + 1),
+                            latestVersionCode = if (docCode > 0) docCode else currentVersionCode + 1,
                             releaseNotes = docNotes.ifBlank { "Nueva actualización obligatoria disponible para NEXA17." },
                             releaseUrl = resolvedUrl,
                             isMandatory = docMandatory
@@ -317,8 +382,8 @@ object AppUpdateChecker {
         currentVersionCode: Int,
         fallbackRepoInput: String = ""
     ): AppUpdateState = withContext(Dispatchers.IO) {
-        var remoteVersionCode = currentVersionCode
-        var remoteVersionName = currentVersionName
+        var rawDocCode = currentVersionCode
+        var rawDocName = ""
         var remoteNotes = ""
         var remoteUrl = ""
         var remoteMandatory = true
@@ -340,11 +405,11 @@ object AppUpdateChecker {
                 val docSlug = snap.getString("githubRepoSlug")?.trim().orEmpty()
                 val docMandatory = snap.getBoolean("mandatory")
 
-                if (docCode != null && docCode > remoteVersionCode) {
-                    remoteVersionCode = docCode
+                if (docCode != null && docCode > 0) {
+                    rawDocCode = docCode
                 }
                 if (docName.isNotBlank()) {
-                    remoteVersionName = docName
+                    rawDocName = docName
                 }
                 if (docNotes.isNotBlank()) {
                     remoteNotes = docNotes
@@ -362,6 +427,8 @@ object AppUpdateChecker {
             firestoreError = err
         }
 
+        val effectiveRemoteName = rawDocName.ifBlank { currentVersionName }
+
         // 2. Optional secondary check: GitHub Releases if admin configured a repository slug
         if (resolvedGithubSlug.isNotBlank()) {
             val ghState = checkGitHubReleaseInternal(
@@ -371,9 +438,13 @@ object AppUpdateChecker {
                 defaultMandatory = remoteMandatory
             )
             if (ghState is AppUpdateState.UpdateAvailable) {
-                val firestoreNewerThanCurrent =
-                    remoteVersionCode > currentVersionCode || isRemoteVersionNewer(currentVersionName, remoteVersionName)
-                if (!firestoreNewerThanCurrent || isRemoteVersionNewer(remoteVersionName, ghState.latestVersion)) {
+                val firestoreNewerThanCurrent = isUpdateRequired(
+                    currentVersionName = currentVersionName,
+                    currentVersionCode = currentVersionCode,
+                    remoteVersionName = rawDocName,
+                    remoteVersionCode = rawDocCode
+                )
+                if (!firestoreNewerThanCurrent || isRemoteVersionNewer(effectiveRemoteName, ghState.latestVersion)) {
                     val resolvedUrl = resolveDirectDownloadUrl(
                         rawReleaseUrl = ghState.releaseUrl.ifBlank { remoteUrl },
                         githubRepoSlug = resolvedGithubSlug,
@@ -387,8 +458,12 @@ object AppUpdateChecker {
             }
         }
 
-        val isNewer = remoteVersionCode > currentVersionCode ||
-            isRemoteVersionNewer(currentVersionName, remoteVersionName)
+        val isNewer = isUpdateRequired(
+            currentVersionName = currentVersionName,
+            currentVersionCode = currentVersionCode,
+            remoteVersionName = rawDocName,
+            remoteVersionCode = rawDocCode
+        )
 
         if (isNewer) {
             val resolvedUrl = resolveDirectDownloadUrl(
@@ -398,8 +473,8 @@ object AppUpdateChecker {
             )
             return@withContext AppUpdateState.UpdateAvailable(
                 currentVersion = currentVersionName,
-                latestVersion = remoteVersionName,
-                latestVersionCode = remoteVersionCode,
+                latestVersion = effectiveRemoteName,
+                latestVersionCode = rawDocCode,
                 releaseNotes = remoteNotes.ifBlank {
                     if (remoteMandatory) {
                         "Nueva actualización obligatoria disponible para NEXA17."
@@ -420,7 +495,7 @@ object AppUpdateChecker {
 
         AppUpdateState.UpToDate(
             currentVersion = currentVersionName,
-            latestVersion = remoteVersionName.ifBlank { currentVersionName },
+            latestVersion = effectiveRemoteName,
             currentVersionCode = currentVersionCode
         )
     }

@@ -64,25 +64,72 @@ class AppUpdateCheckerTest {
     }
 
     @Test
-    fun `extractDirectAssetUrlFromReleaseJson prefers apk browser_download_url`() {
+    fun `isUpdateRequired prevents self-loop when remote versionName matches installed versionName despite higher code`() {
+        assertFalse(
+            AppUpdateChecker.isUpdateRequired(
+                currentVersionName = "1.2",
+                currentVersionCode = 3,
+                remoteVersionName = "1.2",
+                remoteVersionCode = 4
+            )
+        )
+        assertFalse(
+            AppUpdateChecker.isUpdateRequired(
+                currentVersionName = "1.3",
+                currentVersionCode = 5,
+                remoteVersionName = "v1.2",
+                remoteVersionCode = 99
+            )
+        )
+        assertTrue(
+            AppUpdateChecker.isUpdateRequired(
+                currentVersionName = "1.2",
+                currentVersionCode = 3,
+                remoteVersionName = "1.3",
+                remoteVersionCode = 5
+            )
+        )
+        assertTrue(
+            AppUpdateChecker.isUpdateRequired(
+                currentVersionName = "1.2",
+                currentVersionCode = 3,
+                remoteVersionName = "",
+                remoteVersionCode = 4
+            )
+        )
+    }
+
+    @Test
+    fun `suggestNextVersionName increments minor or patch segment`() {
+        assertEquals("1.3", AppUpdateChecker.suggestNextVersionName("1.2"))
+        assertEquals("1.4", AppUpdateChecker.suggestNextVersionName("1.3"))
+        assertEquals("1.2.4", AppUpdateChecker.suggestNextVersionName("v1.2.3"))
+    }
+
+    @Test
+    fun `extractDirectAssetUrlFromReleaseJson prefers versioned apk browser_download_url over generic apk`() {
         val rawJson = """
             {
-              "tag_name": "v1.1",
+              "tag_name": "v1.3",
               "assets": [
                 {
-                  "name": "checksums.txt",
-                  "browser_download_url": "https://github.com/axl/nexa17/releases/download/v1.1/checksums.txt"
+                  "name": "NEXA17.apk",
+                  "browser_download_url": "https://github.com/axl/nexa17/releases/download/v1.3/NEXA17.apk"
                 },
                 {
-                  "name": "NEXA17-v1.1.apk",
-                  "browser_download_url": "https://github.com/axl/nexa17/releases/download/v1.1/NEXA17-v1.1.apk"
+                  "name": "checksums.txt",
+                  "browser_download_url": "https://github.com/axl/nexa17/releases/download/v1.3/checksums.txt"
+                },
+                {
+                  "name": "NEXA17-v1.3.apk",
+                  "browser_download_url": "https://github.com/axl/nexa17/releases/download/v1.3/NEXA17-v1.3.apk"
                 }
               ]
             }
         """.trimIndent()
 
         assertEquals(
-            "https://github.com/axl/nexa17/releases/download/v1.1/NEXA17-v1.1.apk",
+            "https://github.com/axl/nexa17/releases/download/v1.3/NEXA17-v1.3.apk",
             AppUpdateChecker.extractDirectAssetUrlFromReleaseJson(rawJson)
         )
     }
