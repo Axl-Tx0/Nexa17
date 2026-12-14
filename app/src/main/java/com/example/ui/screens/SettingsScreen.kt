@@ -5,6 +5,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
@@ -31,12 +33,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Person
@@ -44,6 +51,8 @@ import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.ShoppingBasket
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -67,11 +76,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
+import com.example.core.ApkUploadUiState
 import com.example.core.AppUpdateChecker
 import com.example.core.AppUpdateState
 import com.example.domain.model.AppSettings
@@ -110,8 +122,15 @@ fun SettingsScreen(
     cacheSizeBytes: Long,
     accountState: NexaAccountUiState = NexaAccountUiState(isInitializing = false),
     appUpdateState: AppUpdateState = AppUpdateState.Idle,
+    adminGithubToken: String = "",
+    apkUploadState: ApkUploadUiState = ApkUploadUiState.Idle,
     onCheckForUpdates: () -> Unit = {},
     onPublishAppUpdate: (versionName: String, versionCode: Int, notes: String, releaseUrl: String, githubSlug: String, isMandatory: Boolean) -> Unit = { _, _, _, _, _, _ -> },
+    onSaveAdminGithubToken: (String) -> Unit = {},
+    onInspectLocalApk: (Uri) -> Unit = {},
+    onClearSelectedApk: () -> Unit = {},
+    onSyncLatestGithubRelease: (githubRepoSlug: String, onLoaded: (versionName: String, notes: String, releaseUrl: String) -> Unit) -> Unit = { _, _ -> },
+    onUploadApkAndPublish: (versionName: String, versionCode: Int, releaseNotes: String, githubRepoSlug: String, githubToken: String, isMandatory: Boolean) -> Unit = { _, _, _, _, _, _ -> },
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onRefreshCache: () -> Unit,
     onClearCache: () -> Unit,
@@ -134,9 +153,32 @@ fun SettingsScreen(
     var adminReleaseNotesDraft by remember { mutableStateOf("Mejoras de rendimiento y correcciones en NEXA17.") }
     var adminReleaseUrlDraft by remember { mutableStateOf("") }
     var adminRepoSlugDraft by remember(settings.githubRepoSlug) {
-        mutableStateOf(settings.githubRepoSlug)
+        mutableStateOf(settings.githubRepoSlug.ifBlank { "Axl-Tx0/Nexa17" })
     }
+    var adminTokenDraft by remember(adminGithubToken) { mutableStateOf(adminGithubToken) }
+    var showGithubToken by remember { mutableStateOf(false) }
     var adminMandatoryDraft by remember { mutableStateOf(true) }
+
+    val apkPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onInspectLocalApk(uri)
+        }
+    }
+
+    LaunchedEffect(apkUploadState) {
+        when (apkUploadState) {
+            is ApkUploadUiState.Ready -> {
+                adminVersionNameDraft = apkUploadState.apk.versionName
+                adminVersionCodeDraft = apkUploadState.apk.versionCode.toString()
+            }
+            is ApkUploadUiState.Completed -> {
+                adminReleaseUrlDraft = apkUploadState.downloadUrl
+            }
+            else -> Unit
+        }
+    }
 
     LaunchedEffect(Unit) {
         onRefreshCache()
@@ -831,19 +873,254 @@ fun SettingsScreen(
 
                     // Admin publish controls (revealed on tap of Actualizaciones card or ROL ADMIN badge)
                     AnimatedVisibility(visible = accountState.isAdmin && showAdminPublishPanel) {
+                        val isBusyUploading = apkUploadState is ApkUploadUiState.Uploading ||
+                            apkUploadState is ApkUploadUiState.PreparingApk
+                        val stagedApk = (apkUploadState as? ApkUploadUiState.Ready)?.apk
+
                         Column {
                             Spacer(modifier = Modifier.height(12.dp))
                             Text(
-                                text = "Panel Admin · Publicar nueva versión",
+                                text = "Panel Admin · Subir y publicar actualización",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = NexaSkyAccent,
                                 fontWeight = FontWeight.Bold
                             )
                             Spacer(modifier = Modifier.height(8.dp))
+
+                            // Direct APK uploader block (zero-permission SAF picker -> GitHub Releases -> Firestore)
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color(0xFF0A1220),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (stagedApk != null) NexaSuccessGreen.copy(alpha = 0.55f) else NexaHairlineBorder
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(11.dp)
+                                ) {
+                                    Text(
+                                        text = "Subir archivo .apk desde este teléfono",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = NexaPureWhite,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "Selecciona el APK compilado: la app lee su versión automáticamente, lo sube a GitHub Releases y activa la descarga directa para todos.",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                        color = NexaIceGray
+                                    )
+                                    SettingsOutlinedActionPillButton(
+                                        text = if (stagedApk != null) "Cambiar archivo .apk" else "Seleccionar archivo .apk",
+                                        icon = Icons.Default.CloudUpload,
+                                        onClick = {
+                                            if (!isBusyUploading) {
+                                                apkPickerLauncher.launch(
+                                                    arrayOf(
+                                                        "application/vnd.android.package-archive",
+                                                        "application/octet-stream",
+                                                        "*/*"
+                                                    )
+                                                )
+                                            }
+                                        },
+                                        heightDp = 38,
+                                        testTagName = "settings_admin_pick_apk_button",
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+
+                                    when (apkUploadState) {
+                                        ApkUploadUiState.Idle -> Unit
+                                        is ApkUploadUiState.PreparingApk -> {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                CircularProgressIndicator(
+                                                    color = NexaBrightCyan,
+                                                    strokeWidth = 2.dp,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Text(
+                                                    text = apkUploadState.message,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = NexaBrightCyan
+                                                )
+                                            }
+                                        }
+                                        is ApkUploadUiState.Ready -> {
+                                            val meta = apkUploadState.apk
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(NexaSuccessGreen.copy(alpha = 0.14f))
+                                                    .border(
+                                                        1.dp,
+                                                        NexaSuccessGreen.copy(alpha = 0.45f),
+                                                        RoundedCornerShape(10.dp)
+                                                    )
+                                                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.CheckCircle,
+                                                    contentDescription = null,
+                                                    tint = NexaSuccessGreen,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = meta.originalFileName,
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = NexaPureWhite,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = "Detectado: v${meta.versionName} · Comp. ${meta.versionCode} · ${formatFileSize(meta.fileSizeBytes)}",
+                                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                                        color = NexaIceGray
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = onClearSelectedApk,
+                                                    modifier = Modifier
+                                                        .size(32.dp)
+                                                        .testTag("settings_admin_clear_apk_button")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Close,
+                                                        contentDescription = "Quitar APK seleccionado",
+                                                        tint = NexaIceGray,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        is ApkUploadUiState.Uploading -> {
+                                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                LinearProgressIndicator(
+                                                    progress = { (apkUploadState.progressPercent / 100f).coerceIn(0f, 1f) },
+                                                    color = NexaBrightCyan,
+                                                    trackColor = Color(0xFF1A2538),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(6.dp)
+                                                        .clip(RoundedCornerShape(999.dp))
+                                                )
+                                                Text(
+                                                    text = "${apkUploadState.statusText} (${apkUploadState.progressPercent}%)",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = NexaBrightCyan
+                                                )
+                                            }
+                                        }
+                                        is ApkUploadUiState.Completed -> {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(NexaSuccessGreen.copy(alpha = 0.14f))
+                                                    .border(
+                                                        1.dp,
+                                                        NexaSuccessGreen.copy(alpha = 0.45f),
+                                                        RoundedCornerShape(10.dp)
+                                                    )
+                                                    .padding(10.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.CheckCircle,
+                                                    contentDescription = null,
+                                                    tint = NexaSuccessGreen,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Text(
+                                                    text = "APK v${apkUploadState.versionName} subido a GitHub y publicado en la nube.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = NexaPureWhite
+                                                )
+                                            }
+                                        }
+                                        is ApkUploadUiState.Error -> {
+                                            Row(
+                                                verticalAlignment = Alignment.Top,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(NexaErrorRed.copy(alpha = 0.14f))
+                                                    .border(
+                                                        1.dp,
+                                                        NexaErrorRed.copy(alpha = 0.45f),
+                                                        RoundedCornerShape(10.dp)
+                                                    )
+                                                    .padding(10.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.ErrorOutline,
+                                                    contentDescription = null,
+                                                    tint = NexaErrorRed,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Text(
+                                                    text = apkUploadState.message,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = NexaPureWhite
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    OutlinedTextField(
+                                        value = adminTokenDraft,
+                                        onValueChange = {
+                                            adminTokenDraft = it
+                                            onSaveAdminGithubToken(it)
+                                        },
+                                        label = { Text("GitHub Token (Contents: Read & Write)", color = NexaIceGray) },
+                                        placeholder = { Text("github_pat_... o ghp_...", color = NexaIceGray.copy(alpha = 0.55f)) },
+                                        singleLine = true,
+                                        visualTransformation = if (showGithubToken) VisualTransformation.None else PasswordVisualTransformation(),
+                                        trailingIcon = {
+                                            IconButton(onClick = { showGithubToken = !showGithubToken }) {
+                                                Icon(
+                                                    imageVector = if (showGithubToken) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                                    contentDescription = if (showGithubToken) "Ocultar token" else "Mostrar token",
+                                                    tint = NexaIceGray
+                                                )
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = NexaBrightCyan,
+                                            unfocusedBorderColor = NexaSurfaceBorder,
+                                            focusedTextColor = NexaPureWhite,
+                                            unfocusedTextColor = NexaPureWhite
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("settings_admin_github_token")
+                                    )
+                                    Text(
+                                        text = "Se guarda únicamente en este teléfono para subir tus APKs a GitHub.",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.5.sp),
+                                        color = NexaIceGray.copy(alpha = 0.85f)
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
                             OutlinedTextField(
                                 value = adminVersionNameDraft,
                                 onValueChange = { adminVersionNameDraft = it },
-                                label = { Text("Nueva versión (ej. 1.3)", color = NexaIceGray) },
+                                label = { Text("Nueva versión (ej. 1.4)", color = NexaIceGray) },
                                 singleLine = true,
                                 shape = RoundedCornerShape(12.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
@@ -860,7 +1137,7 @@ fun SettingsScreen(
                             OutlinedTextField(
                                 value = adminVersionCodeDraft,
                                 onValueChange = { ch -> adminVersionCodeDraft = ch.filter { it.isDigit() } },
-                                label = { Text("Código de compilación (ej. 5)", color = NexaIceGray) },
+                                label = { Text("Código de compilación (ej. 6)", color = NexaIceGray) },
                                 singleLine = true,
                                 shape = RoundedCornerShape(12.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
@@ -892,10 +1169,21 @@ fun SettingsScreen(
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             OutlinedTextField(
-                                value = adminReleaseUrlDraft,
+                                value = if (stagedApk != null) "" else adminReleaseUrlDraft,
                                 onValueChange = { adminReleaseUrlDraft = it },
-                                label = { Text("Enlace HTTPS de descarga (opcional)", color = NexaIceGray) },
-                                placeholder = { Text("https://...", color = NexaIceGray.copy(alpha = 0.55f)) },
+                                enabled = stagedApk == null,
+                                label = {
+                                    Text(
+                                        if (stagedApk != null) "Enlace de descarga (automático al subir APK)" else "Enlace HTTPS de descarga (opcional)",
+                                        color = NexaIceGray
+                                    )
+                                },
+                                placeholder = {
+                                    Text(
+                                        if (stagedApk != null) "Se generará automáticamente al subir el APK" else "https://...",
+                                        color = NexaIceGray.copy(alpha = 0.55f)
+                                    )
+                                },
                                 singleLine = true,
                                 shape = RoundedCornerShape(12.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
@@ -924,6 +1212,21 @@ fun SettingsScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("settings_admin_github_repo")
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            SettingsOutlinedActionPillButton(
+                                text = "Cargar último release de GitHub",
+                                icon = Icons.Default.Refresh,
+                                onClick = {
+                                    onSyncLatestGithubRelease(adminRepoSlugDraft) { ver, notes, url ->
+                                        if (ver.isNotBlank()) adminVersionNameDraft = ver
+                                        if (notes.isNotBlank()) adminReleaseNotesDraft = notes
+                                        if (url.isNotBlank()) adminReleaseUrlDraft = url
+                                    }
+                                },
+                                heightDp = 38,
+                                testTagName = "settings_admin_sync_github_button",
+                                modifier = Modifier.fillMaxWidth()
                             )
                             Spacer(modifier = Modifier.height(10.dp))
                             Row(
@@ -956,18 +1259,38 @@ fun SettingsScreen(
                             }
                             Spacer(modifier = Modifier.height(10.dp))
                             NexaPrimaryButton(
-                                text = "Publicar versión en la nube",
-                                icon = Icons.Default.Save,
+                                text = when {
+                                    isBusyUploading -> "Subiendo APK..."
+                                    stagedApk != null -> "Subir APK y publicar en la nube"
+                                    else -> "Publicar versión en la nube"
+                                },
+                                icon = if (stagedApk != null) Icons.Default.CloudUpload else Icons.Default.Save,
+                                enabled = !isBusyUploading,
                                 onClick = {
                                     val code = adminVersionCodeDraft.toIntOrNull() ?: (BuildConfig.VERSION_CODE + 1)
-                                    onPublishAppUpdate(
-                                        adminVersionNameDraft,
-                                        code,
-                                        adminReleaseNotesDraft,
-                                        adminReleaseUrlDraft,
-                                        adminRepoSlugDraft,
-                                        adminMandatoryDraft
-                                    )
+                                    val cleanToken = adminTokenDraft.trim()
+                                    if (cleanToken.isNotBlank()) {
+                                        onSaveAdminGithubToken(cleanToken)
+                                    }
+                                    if (stagedApk != null) {
+                                        onUploadApkAndPublish(
+                                            adminVersionNameDraft,
+                                            code,
+                                            adminReleaseNotesDraft,
+                                            adminRepoSlugDraft,
+                                            cleanToken,
+                                            adminMandatoryDraft
+                                        )
+                                    } else {
+                                        onPublishAppUpdate(
+                                            adminVersionNameDraft,
+                                            code,
+                                            adminReleaseNotesDraft,
+                                            adminReleaseUrlDraft,
+                                            adminRepoSlugDraft,
+                                            adminMandatoryDraft
+                                        )
+                                    }
                                 },
                                 testTagName = "settings_admin_publish_button",
                                 modifier = Modifier.fillMaxWidth()

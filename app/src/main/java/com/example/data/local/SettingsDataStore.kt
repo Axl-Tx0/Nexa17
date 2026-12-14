@@ -37,6 +37,7 @@ class SettingsDataStore(private val context: Context) {
         val CACHED_REQ_VERSION_NAME = stringPreferencesKey("cached_req_update_name")
         val CACHED_REQ_NOTES = stringPreferencesKey("cached_req_update_notes")
         val CACHED_REQ_URL = stringPreferencesKey("cached_req_update_url")
+        val ADMIN_GITHUB_TOKEN = stringPreferencesKey("admin_github_pat_local")
     }
 
     private fun decodeIdList(raw: String?): List<String> =
@@ -164,6 +165,27 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.FAVORITE_STYLE_IDS] = encodeIdList(updated.favoriteStyleIds)
             prefs[Keys.RECENT_STYLE_IDS] = encodeIdList(updated.recentStyleIds.take(20))
             prefs[Keys.GITHUB_REPO_SLUG] = updated.githubRepoSlug.trim()
+        }
+    }
+
+    val adminGithubTokenFlow: Flow<String> = context.nexaSettingsDataStore.data
+        .catch { exception ->
+            if (exception is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }
+        .map { prefs -> prefs[Keys.ADMIN_GITHUB_TOKEN].orEmpty() }
+
+    suspend fun saveAdminGithubToken(token: String) {
+        context.nexaSettingsDataStore.edit { prefs ->
+            val trimmed = token.trim()
+            if (trimmed.isBlank()) {
+                prefs.remove(Keys.ADMIN_GITHUB_TOKEN)
+            } else {
+                prefs[Keys.ADMIN_GITHUB_TOKEN] = trimmed
+            }
         }
     }
 }

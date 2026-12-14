@@ -130,6 +130,8 @@ fun Nexa17App(
     val transcriptionStatus by viewModel.transcriptionStatus.collectAsStateWithLifecycle()
     val translationStatus by viewModel.translationStatus.collectAsStateWithLifecycle()
     val lyricsSearchState by viewModel.lyricsSearchState.collectAsStateWithLifecycle()
+    val adminGithubToken by viewModel.adminGithubToken.collectAsStateWithLifecycle()
+    val apkUploadState by viewModel.apkUploadState.collectAsStateWithLifecycle()
 
     LaunchedEffect(snackbarMessage) {
         val msg = snackbarMessage
@@ -513,8 +515,15 @@ fun Nexa17App(
                         cacheSizeBytes = cacheSizeBytes,
                         accountState = accountState,
                         appUpdateState = appUpdateState,
+                        adminGithubToken = adminGithubToken,
+                        apkUploadState = apkUploadState,
                         onCheckForUpdates = { viewModel.checkForAppUpdates(silentOnError = false) },
                         onPublishAppUpdate = viewModel::publishAppUpdateConfig,
+                        onSaveAdminGithubToken = viewModel::saveAdminGithubToken,
+                        onInspectLocalApk = viewModel::inspectSelectedApkForUpload,
+                        onClearSelectedApk = viewModel::clearSelectedApkForUpload,
+                        onSyncLatestGithubRelease = viewModel::syncLatestGithubReleaseForAdmin,
+                        onUploadApkAndPublish = viewModel::uploadApkAndPublishUpdate,
                         onUpdateSettings = viewModel::updateSettings,
                         onRefreshCache = viewModel::refreshCacheSize,
                         onClearCache = viewModel::clearCache,

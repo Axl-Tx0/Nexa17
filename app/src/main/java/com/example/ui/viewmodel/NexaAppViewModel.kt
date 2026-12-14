@@ -9,6 +9,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
+import com.example.core.ApkReleaseUploader
+import com.example.core.ApkUploadUiState
 import com.example.core.AppUpdateChecker
 import com.example.core.AppUpdateState
 import com.example.core.GeminiResilience
@@ -167,6 +169,12 @@ class NexaAppViewModel(
 
     private val _lyricsSearchState = MutableStateFlow<LyricsSearchUiState>(LyricsSearchUiState.Idle)
     val lyricsSearchState: StateFlow<LyricsSearchUiState> = _lyricsSearchState.asStateFlow()
+
+    val adminGithubToken: StateFlow<String> = settingsDataStore.adminGithubTokenFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "")
+
+    private val _apkUploadState = MutableStateFlow<ApkUploadUiState>(ApkUploadUiState.Idle)
+    val apkUploadState: StateFlow<ApkUploadUiState> = _apkUploadState.asStateFlow()
 
     private val waveformCache = LinkedHashMap<String, List<Float>>()
     private val locallyDeletedProjectIds = mutableSetOf<String>()
@@ -2396,6 +2404,129 @@ class NexaAppViewModel(
                 checkForAppUpdates(silentOnError = false)
             }.onFailure { err ->
                 showMessage("No se pudo publicar: ${err.localizedMessage ?: "verifica permisos de administrador."}")
+            }
+        }
+    }
+
+    fun saveAdminGithubToken(token: String) {
+        viewModelScope.launch {
+            settingsDataStore.saveAdminGithubToken(token)
+        }
+    }
+
+    fun inspectSelectedApkForUpload(uri: Uri) {
+        viewModelScope.launch {
+            _apkUploadState.value = ApkUploadUiState.PreparingApk("Leyendo metadatos del APK...")
+            ApkReleaseUploader.inspectLocalApk(appContext, uri)
+                .onSuccess { meta ->
+                    _apkUploadState.value = ApkUploadUiState.Ready(meta)
+                    showMessage("APK listo: ${meta.originalFileName} (v${meta.versionName} · Comp. ${meta.versionCode}).")
+                }
+                .onFailure { err ->
+                    _apkUploadState.value = ApkUploadUiState.Error(
+                        err.localizedMessage ?: "No se pudo leer el archivo APK seleccionado."
+                    )
+                }
+        }
+    }
+
+    fun clearSelectedApkForUpload() {
+        ApkReleaseUploader.clearCachedPendingApk(appContext)
+        _apkUploadState.value = ApkUploadUiState.Idle
+    }
+
+    fun syncLatestGithubReleaseForAdmin(
+        githubRepoSlug: String,
+        onLoaded: (versionName: String, notes: String, releaseUrl: String) -> Unit
+    ) {
+        viewModelScope.launch {
+            if (!networkMonitor.isCurrentlyOnline()) {
+                showMessage("Necesitas conexión a Internet para consultar GitHub.")
+                return@launch
+            }
+            val cleanSlug = AppUpdateChecker.normalizeRepoSlug(githubRepoSlug).orEmpty()
+            if (cleanSlug.isBlank()) {
+                showMessage("Ingresa un repositorio GitHub válido (ej. Axl-Tx0/Nexa17).")
+                return@launch
+            }
+            settingsDataStore.updateSettings { it.copy(githubRepoSlug = cleanSlug) }
+            ApkReleaseUploader.fetchLatestGitHubReleaseInfo(cleanSlug, BuildConfig.VERSION_NAME)
+                .onSuccess { summary ->
+                    onLoaded(summary.versionName, summary.releaseNotes, summary.apkDownloadUrl)
+                    showMessage("Datos cargados desde GitHub (${summary.assetName.ifBlank { "v${summary.versionName}" }}).")
+                }
+                .onFailure { err ->
+                    showMessage("No se pudo leer GitHub: ${err.localizedMessage ?: "error de red"}")
+                }
+        }
+    }
+
+    fun uploadApkAndPublishUpdate(
+        versionName: String,
+        versionCode: Int,
+        releaseNotes: String,
+        githubRepoSlug: String,
+        githubToken: String,
+        isMandatory: Boolean = true
+    ) {
+        val readyState = _apkUploadState.value as? ApkUploadUiState.Ready ?: run {
+            showMessage("Selecciona primero el archivo .apk desde tu teléfono.")
+            return
+        }
+        viewModelScope.launch {
+            if (!networkMonitor.isCurrentlyOnline()) {
+                _apkUploadState.value = ApkUploadUiState.Error("Sin conexión a Internet para subir el APK.")
+                return@launch
+            }
+            val cleanToken = githubToken.trim()
+            if (cleanToken.isNotBlank()) {
+                settingsDataStore.saveAdminGithubToken(cleanToken)
+            }
+            val cleanSlug = AppUpdateChecker.normalizeRepoSlug(githubRepoSlug).orEmpty()
+            if (cleanSlug.isNotBlank()) {
+                settingsDataStore.updateSettings { it.copy(githubRepoSlug = cleanSlug) }
+            }
+
+            _apkUploadState.value = ApkUploadUiState.Uploading(3, "Preparando subida a GitHub...")
+            val uploadResult = ApkReleaseUploader.uploadApkToGitHubRelease(
+                repoSlugInput = cleanSlug,
+                githubToken = cleanToken,
+                versionName = versionName,
+                versionCode = versionCode,
+                releaseNotes = releaseNotes,
+                apkFile = readyState.apk.cachedFile,
+                onProgress = { pct, status ->
+                    _apkUploadState.value = ApkUploadUiState.Uploading(pct, status)
+                }
+            )
+
+            uploadResult.onSuccess { directDownloadUrl ->
+                val publishResult = AppUpdateChecker.publishAppUpdateConfig(
+                    appContext = appContext,
+                    latestVersionName = versionName,
+                    latestVersionCode = versionCode,
+                    releaseNotes = releaseNotes,
+                    releaseUrl = directDownloadUrl,
+                    githubRepoSlug = cleanSlug,
+                    isMandatory = isMandatory
+                )
+                ApkReleaseUploader.clearCachedPendingApk(appContext)
+                publishResult.onSuccess {
+                    _apkUploadState.value = ApkUploadUiState.Completed(
+                        versionName = versionName.trim().removePrefix("v").removePrefix("V"),
+                        downloadUrl = directDownloadUrl
+                    )
+                    showMessage("APK subido y actualización v${versionName.trim()} publicada en la nube.")
+                    checkForAppUpdates(silentOnError = false)
+                }.onFailure { err ->
+                    _apkUploadState.value = ApkUploadUiState.Error(
+                        "El APK subió a GitHub, pero falló al publicar en Firestore: ${err.localizedMessage ?: "error"}"
+                    )
+                }
+            }.onFailure { err ->
+                _apkUploadState.value = ApkUploadUiState.Error(
+                    err.localizedMessage ?: "Error al subir el APK a GitHub."
+                )
             }
         }
     }
