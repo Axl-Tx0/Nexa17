@@ -97,14 +97,14 @@ fun NewProjectScreen(
             item {
                 NexaCard {
                     SectionHeader(
-                        title = "Nombre del proyecto",
-                        subtitle = "Se guardará automáticamente en tu biblioteca local"
+                        title = "Nombre del proyecto (opcional)",
+                        subtitle = "Si lo dejas vacío, se pondrá automáticamente al editar"
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     OutlinedTextField(
                         value = projectName,
                         onValueChange = { projectName = it },
-                        placeholder = { Text("Ej. Mi Nuevo Single - Lyric Video", color = NexaIceGray.copy(alpha = 0.6f)) },
+                        placeholder = { Text("Ej. Mi Nuevo Single (o déjalo vacío)", color = NexaIceGray.copy(alpha = 0.6f)) },
                         singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = NexaBrightCyan,
@@ -276,8 +276,7 @@ fun NewProjectScreen(
                     text = "CONTINUAR A IMPORTACIÓN",
                     icon = Icons.AutoMirrored.Filled.ArrowForward,
                     onClick = {
-                        val finalName = projectName.trim().ifBlank { "Video Musical NEXA17" }
-                        onCreateProject(finalName, selectedAspect, selectedPreset, selectedQuality)
+                        onCreateProject(projectName.trim(), selectedAspect, selectedPreset, selectedQuality)
                     },
                     testTagName = "create_project_confirm_button",
                     modifier = Modifier.fillMaxWidth()

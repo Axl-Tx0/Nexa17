@@ -22,7 +22,9 @@ data class MediaProbeResult(
     val durationMs: Long,
     val width: Int,
     val height: Int,
-    val mimeType: String
+    val mimeType: String,
+    val metadataTitle: String? = null,
+    val metadataArtist: String? = null
 )
 
 data class ExtractedAudioPayload(
@@ -42,6 +44,8 @@ object AudioTrackExtractor {
         var durationMs = 0L
         var width = 0
         var height = 0
+        var metadataTitle: String? = null
+        var metadataArtist: String? = null
 
         val retriever = MediaMetadataRetriever()
         try {
@@ -61,6 +65,10 @@ object AudioTrackExtractor {
                 width = rawWidth
                 height = rawHeight
             }
+            metadataTitle = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+                ?.trim()?.takeIf { it.isNotBlank() }
+            metadataArtist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                ?.trim()?.takeIf { it.isNotBlank() }
         } catch (e: Exception) {
             Log.w(TAG, "Metadata probe warning for $uri", e)
         } finally {
@@ -72,7 +80,9 @@ object AudioTrackExtractor {
             durationMs = durationMs,
             width = width,
             height = height,
-            mimeType = mimeType
+            mimeType = mimeType,
+            metadataTitle = metadataTitle,
+            metadataArtist = metadataArtist
         )
     }
 
@@ -376,7 +386,7 @@ object AudioTrackExtractor {
         return fullDurationMs.coerceAtLeast(60_000L)
     }
 
-    private fun resolveDisplayName(context: Context, uri: Uri): String {
+    fun resolveDisplayName(context: Context, uri: Uri): String {
         if (uri.scheme != "file") {
             runCatching {
                 context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
