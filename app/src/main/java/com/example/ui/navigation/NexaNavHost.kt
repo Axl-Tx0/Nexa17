@@ -37,13 +37,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -60,6 +66,9 @@ import androidx.navigation.compose.rememberNavController
 import com.example.R
 import com.example.core.AppUpdateState
 import com.example.ui.components.MandatoryUpdateBlockingOverlay
+import com.example.ui.components.NewUserOnboardingOverlay
+import com.example.ui.components.NexaGuideTarget
+import com.example.ui.components.NexaOnboardingSteps
 import com.example.ui.screens.ExportScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.ImportMediaScreen
@@ -132,6 +141,22 @@ fun Nexa17App(
     val lyricsSearchState by viewModel.lyricsSearchState.collectAsStateWithLifecycle()
     val adminGithubToken by viewModel.adminGithubToken.collectAsStateWithLifecycle()
     val apkUploadState by viewModel.apkUploadState.collectAsStateWithLifecycle()
+    val completedGuideKeys by viewModel.completedGuideAccountKeys.collectAsStateWithLifecycle()
+
+    val guideTargetBounds = remember { mutableStateMapOf<NexaGuideTarget, Rect>() }
+    val registerGuideTargetBounds: (NexaGuideTarget, Rect) -> Unit = remember {
+        { target, rect ->
+            val old = guideTargetBounds[target]
+            if (old == null ||
+                kotlin.math.abs(old.left - rect.left) > 1f ||
+                kotlin.math.abs(old.top - rect.top) > 1f ||
+                kotlin.math.abs(old.right - rect.right) > 1f ||
+                kotlin.math.abs(old.bottom - rect.bottom) > 1f
+            ) {
+                guideTargetBounds[target] = rect
+            }
+        }
+    }
 
     LaunchedEffect(snackbarMessage) {
         val msg = snackbarMessage
@@ -200,6 +225,25 @@ fun Nexa17App(
         }
     }
 
+    val activeUid = accountState.currentUser?.uid.orEmpty()
+    val activeEmail = accountState.currentUser?.email ?: accountState.profile?.email
+    val mandatoryUpdate = (appUpdateState as? AppUpdateState.UpdateAvailable)
+        ?.takeIf { it.isMandatory }
+    val shouldShowNewUserGuide = NexaOnboardingSteps.shouldShowGuide(
+        isAdmin = accountState.isAdmin,
+        isInitializing = accountState.isInitializing,
+        uid = activeUid,
+        email = activeEmail,
+        completedKeys = completedGuideKeys
+    ) && isHomeRoute && mandatoryUpdate == null
+    val onboardingSteps = remember { NexaOnboardingSteps.defaultSteps }
+    var onboardingStepIndex by remember(activeUid) { mutableIntStateOf(0) }
+    val activeGuideTarget = if (shouldShowNewUserGuide) {
+        onboardingSteps.getOrNull(onboardingStepIndex.coerceIn(0, onboardingSteps.lastIndex))?.target
+    } else {
+        null
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
             containerColor = NexaVoidBlack,
@@ -225,7 +269,8 @@ fun Nexa17App(
                             else -> false
                         }
                     },
-                    onSelectTab = ::navigateToTopLevel
+                    onSelectTab = ::navigateToTopLevel,
+                    onRegisterGuideTargetBounds = registerGuideTargetBounds
                 )
             }
         }
@@ -285,7 +330,9 @@ fun Nexa17App(
                             )
                         },
                         onOpenOfflineDownloads = { navigateToTopLevel(OfflineDownloadsRoute) },
-                        onOpenSettings = { navigateToTopLevel(SettingsRoute) }
+                        onOpenSettings = { navigateToTopLevel(SettingsRoute) },
+                        activeGuideTarget = activeGuideTarget,
+                        onRegisterGuideTargetBounds = registerGuideTargetBounds
                     )
                 }
 
@@ -534,8 +581,24 @@ fun Nexa17App(
         }
         }
 
-        val mandatoryUpdate = (appUpdateState as? AppUpdateState.UpdateAvailable)
-            ?.takeIf { it.isMandatory }
+        if (shouldShowNewUserGuide) {
+            NewUserOnboardingOverlay(
+                currentStepIndex = onboardingStepIndex,
+                steps = onboardingSteps,
+                targetBoundsMap = guideTargetBounds,
+                onAcceptStep = {
+                    if (onboardingStepIndex < onboardingSteps.lastIndex) {
+                        onboardingStepIndex += 1
+                    } else {
+                        viewModel.completeNewUserGuide(uid = activeUid, email = activeEmail)
+                    }
+                },
+                onSkipGuide = {
+                    viewModel.completeNewUserGuide(uid = activeUid, email = activeEmail)
+                }
+            )
+        }
+
         if (mandatoryUpdate != null) {
             MandatoryUpdateBlockingOverlay(
                 update = mandatoryUpdate,
@@ -553,7 +616,8 @@ fun Nexa17App(
 private fun NexaBottomNavigationBar(
     tabs: List<TopLevelDestination>,
     isSelected: (Any) -> Boolean,
-    onSelectTab: (Any) -> Unit
+    onSelectTab: (Any) -> Unit,
+    onRegisterGuideTargetBounds: (NexaGuideTarget, Rect) -> Unit = { _, _ -> }
 ) {
     val dockShape = RoundedCornerShape(22.dp)
     Box(
@@ -600,6 +664,11 @@ private fun NexaBottomNavigationBar(
                         label = "nav_tab_indicator"
                     )
 
+                    val guideTarget = when (tab.route) {
+                        ProjectsRoute -> NexaGuideTarget.NAV_PROJECTS
+                        SettingsRoute -> NexaGuideTarget.NAV_SETTINGS
+                        else -> null
+                    }
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
@@ -608,6 +677,15 @@ private fun NexaBottomNavigationBar(
                             .height(64.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .clickable { onSelectTab(tab.route) }
+                            .then(
+                                if (guideTarget != null) {
+                                    Modifier.onGloballyPositioned { coords ->
+                                        onRegisterGuideTargetBounds(guideTarget, coords.boundsInRoot())
+                                    }
+                                } else {
+                                    Modifier
+                                }
+                            )
                             .testTag(tab.tag)
                     ) {
                         Spacer(modifier = Modifier.weight(1f))

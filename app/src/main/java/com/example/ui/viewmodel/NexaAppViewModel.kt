@@ -47,6 +47,7 @@ import com.example.engine.sync.SyncCoordinator
 import com.example.engine.sync.SyncValidator
 import com.example.engine.sync.TranscriptStitcher
 import com.example.engine.sync.TranslationJsonCodec
+import com.example.ui.components.NexaOnboardingSteps
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -172,6 +173,9 @@ class NexaAppViewModel(
 
     val adminGithubToken: StateFlow<String> = settingsDataStore.adminGithubTokenFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "")
+
+    val completedGuideAccountKeys: StateFlow<Set<String>?> = settingsDataStore.completedGuideAccountKeysFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private val _apkUploadState = MutableStateFlow<ApkUploadUiState>(ApkUploadUiState.Idle)
     val apkUploadState: StateFlow<ApkUploadUiState> = _apkUploadState.asStateFlow()
@@ -2411,6 +2415,14 @@ class NexaAppViewModel(
     fun saveAdminGithubToken(token: String) {
         viewModelScope.launch {
             settingsDataStore.saveAdminGithubToken(token)
+        }
+    }
+
+    fun completeNewUserGuide(uid: String, email: String?) {
+        val keys = NexaOnboardingSteps.buildGuideAccountKeys(uid = uid, email = email)
+        if (keys.isEmpty()) return
+        viewModelScope.launch {
+            settingsDataStore.markGuideCompletedForAccount(keys)
         }
     }
 

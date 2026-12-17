@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
@@ -30,6 +31,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,11 +39,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -56,6 +61,7 @@ import com.example.ui.components.ClapperboardPlayIcon
 import com.example.ui.components.ExportTrayIcon
 import com.example.ui.components.HomeAtmosphericBackground
 import com.example.ui.components.HomeHeroHeader
+import com.example.ui.components.NexaGuideTarget
 import com.example.ui.components.PrimaryCreateProjectButton
 import com.example.ui.components.RecentProjectRowCard
 import com.example.ui.components.SecondaryHomeActionCard
@@ -88,9 +94,22 @@ fun HomeScreen(
     onQuickStyles: () -> Unit,
     onQuickExport: () -> Unit,
     onOpenOfflineDownloads: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    activeGuideTarget: NexaGuideTarget? = null,
+    onRegisterGuideTargetBounds: (NexaGuideTarget, Rect) -> Unit = { _, _ -> }
 ) {
     var projectPendingDelete by remember { mutableStateOf<VideoProject?>(null) }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(activeGuideTarget) {
+        when (activeGuideTarget) {
+            NexaGuideTarget.CREATE_PROJECT,
+            NexaGuideTarget.MY_PROJECTS,
+            NexaGuideTarget.EXPORT_VIDEO -> listState.animateScrollToItem(0)
+            NexaGuideTarget.RECENT_PROJECTS -> listState.animateScrollToItem(8)
+            else -> Unit
+        }
+    }
 
     Box(
         contentAlignment = Alignment.TopCenter,
@@ -101,6 +120,7 @@ fun HomeScreen(
         HomeAtmosphericBackground(modifier = Modifier.fillMaxSize())
 
         LazyColumn(
+            state = listState,
             contentPadding = PaddingValues(bottom = 116.dp),
             modifier = Modifier
                 .fillMaxSize()
@@ -138,7 +158,11 @@ fun HomeScreen(
             item(key = "home_primary_cta") {
                 PrimaryCreateProjectButton(
                     onClick = onCreateNewProject,
-                    modifier = Modifier.padding(horizontal = 18.dp)
+                    modifier = Modifier
+                        .padding(horizontal = 18.dp)
+                        .onGloballyPositioned { coords ->
+                            onRegisterGuideTargetBounds(NexaGuideTarget.CREATE_PROJECT, coords.boundsInRoot())
+                        }
                 )
             }
 
@@ -157,7 +181,11 @@ fun HomeScreen(
                         subtitle = stringResource(R.string.home_quick_projects_sub),
                         onClick = onOpenAllProjects,
                         testTagName = "home_quick_projects",
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .onGloballyPositioned { coords ->
+                                onRegisterGuideTargetBounds(NexaGuideTarget.MY_PROJECTS, coords.boundsInRoot())
+                            }
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Folder,
@@ -172,7 +200,11 @@ fun HomeScreen(
                         subtitle = stringResource(R.string.home_quick_export_sub),
                         onClick = onQuickExport,
                         testTagName = "home_quick_export",
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .onGloballyPositioned { coords ->
+                                onRegisterGuideTargetBounds(NexaGuideTarget.EXPORT_VIDEO, coords.boundsInRoot())
+                            }
                     ) {
                         ExportTrayIcon(
                             color = NexaPureWhite,
@@ -252,7 +284,11 @@ fun HomeScreen(
                 item(key = "home_recent_empty") {
                     EmptyRecentProjectCard(
                         onClick = onCreateNewProject,
-                        modifier = Modifier.padding(horizontal = 18.dp)
+                        modifier = Modifier
+                            .padding(horizontal = 18.dp)
+                            .onGloballyPositioned { coords ->
+                                onRegisterGuideTargetBounds(NexaGuideTarget.RECENT_PROJECTS, coords.boundsInRoot())
+                            }
                     )
                 }
             } else {
@@ -260,13 +296,24 @@ fun HomeScreen(
                     items = projects.take(3),
                     key = { it.id }
                 ) { project ->
+                    val isFirst = project.id == projects.firstOrNull()?.id
                     RecentProjectRowCard(
                         project = project,
                         onOpen = { onOpenProject(project) },
                         onOpenStyles = { onOpenProjectStyles(project) },
                         onDuplicate = { onDuplicateProject(project) },
                         onDeleteRequest = { projectPendingDelete = project },
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 5.dp)
+                        modifier = Modifier
+                            .padding(horizontal = 18.dp, vertical = 5.dp)
+                            .then(
+                                if (isFirst) {
+                                    Modifier.onGloballyPositioned { coords ->
+                                        onRegisterGuideTargetBounds(NexaGuideTarget.RECENT_PROJECTS, coords.boundsInRoot())
+                                    }
+                                } else {
+                                    Modifier
+                                }
+                            )
                     )
                 }
             }

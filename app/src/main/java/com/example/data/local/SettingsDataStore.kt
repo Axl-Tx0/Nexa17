@@ -38,6 +38,7 @@ class SettingsDataStore(private val context: Context) {
         val CACHED_REQ_NOTES = stringPreferencesKey("cached_req_update_notes")
         val CACHED_REQ_URL = stringPreferencesKey("cached_req_update_url")
         val ADMIN_GITHUB_TOKEN = stringPreferencesKey("admin_github_pat_local")
+        val COMPLETED_GUIDE_ACCOUNT_KEYS = stringPreferencesKey("completed_guide_account_keys")
     }
 
     private fun decodeIdList(raw: String?): List<String> =
@@ -186,6 +187,25 @@ class SettingsDataStore(private val context: Context) {
             } else {
                 prefs[Keys.ADMIN_GITHUB_TOKEN] = trimmed
             }
+        }
+    }
+
+    val completedGuideAccountKeysFlow: Flow<Set<String>> = context.nexaSettingsDataStore.data
+        .catch { exception ->
+            if (exception is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }
+        .map { prefs -> decodeIdList(prefs[Keys.COMPLETED_GUIDE_ACCOUNT_KEYS]).toSet() }
+
+    suspend fun markGuideCompletedForAccount(accountKeys: Collection<String>) {
+        val cleanNewKeys = accountKeys.map { it.trim() }.filter { it.isNotBlank() }
+        if (cleanNewKeys.isEmpty()) return
+        context.nexaSettingsDataStore.edit { prefs ->
+            val existing = decodeIdList(prefs[Keys.COMPLETED_GUIDE_ACCOUNT_KEYS])
+            prefs[Keys.COMPLETED_GUIDE_ACCOUNT_KEYS] = encodeIdList(existing + cleanNewKeys)
         }
     }
 }
