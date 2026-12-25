@@ -325,7 +325,8 @@ object NexaTextStyleCatalog {
             fonts = listOf(
                 SubtitleFont.PACIFICO, SubtitleFont.DANCING_SCRIPT, SubtitleFont.GREAT_VIBES, SubtitleFont.SATISFY,
                 SubtitleFont.CAVEAT, SubtitleFont.LOBSTER, SubtitleFont.KAUSHAN_SCRIPT, SubtitleFont.YELLOWTAIL,
-                SubtitleFont.SACRAMENTO, SubtitleFont.PLAYFAIR_DISPLAY, SubtitleFont.SYNE, SubtitleFont.PLUS_JAKARTA_SANS,
+                SubtitleFont.SACRAMENTO, SubtitleFont.ALLURA, SubtitleFont.MR_DAFOE,
+                SubtitleFont.PLAYFAIR_DISPLAY, SubtitleFont.SYNE, SubtitleFont.PLUS_JAKARTA_SANS,
                 SubtitleFont.FREDOKA, SubtitleFont.SHRIKHAND
             ),
             animations = listOf(
@@ -365,11 +366,11 @@ object NexaTextStyleCatalog {
                 SubtitleFont.CINZEL, SubtitleFont.CINZEL_DECORATIVE, SubtitleFont.BODONI_MODA, SubtitleFont.PLAYFAIR_DISPLAY,
                 SubtitleFont.ABRIL_FATFACE, SubtitleFont.BARLOW_CONDENSED, SubtitleFont.STAATLICHES, SubtitleFont.FJALLA_ONE,
                 SubtitleFont.PLUS_JAKARTA_SANS, SubtitleFont.SPACE_GROTESK, SubtitleFont.SYNCOPATE, SubtitleFont.OSWALD,
-                SubtitleFont.CORMORANT_GARAMOND
+                SubtitleFont.CORMORANT_GARAMOND, SubtitleFont.BEBAS_NEUE
             ),
             animations = listOf(
-                SubtitleAnimation.SPOTLIGHT_SWEEP, SubtitleAnimation.FADE, SubtitleAnimation.SLIDE_UP,
-                SubtitleAnimation.SMOKE_MIST, SubtitleAnimation.MIRROR_REFLECT
+                SubtitleAnimation.CINEMATIC_GLOW, SubtitleAnimation.SPOTLIGHT_SWEEP, SubtitleAnimation.FADE,
+                SubtitleAnimation.SLIDE_UP, SubtitleAnimation.SMOKE_MIST, SubtitleAnimation.MIRROR_REFLECT
             ),
             palettes = listOf(
                 StudioPalette("Clásico", 0xFFF8FAFC, 0xFFBAE6FD, 0xFF94A3B8, 0xFF000000),
@@ -673,8 +674,10 @@ object NexaTextStyleCatalog {
                     else -> recipe.baseSizeSp
                 }
 
+                val isCinematicLyrics = anim == SubtitleAnimation.CINEMATIC_GLOW
                 val presetForStyle = when {
                     isFlame -> SubtitlePreset.FLAME_TEXT_PRO
+                    isCinematicLyrics -> SubtitlePreset.CINEMATIC_LYRICS
                     anim == SubtitleAnimation.GLITCH_RGB -> SubtitlePreset.CYBER_GLITCH
                     anim == SubtitleAnimation.ELECTRIC_LIGHTNING -> SubtitlePreset.STORM_ELECTRIC
                     anim == SubtitleAnimation.CHROME_SHINE -> SubtitlePreset.CHROME_LUXE
@@ -689,17 +692,17 @@ object NexaTextStyleCatalog {
                     font = font,
                     primaryColorArgb = palette.primary,
                     highlightColorArgb = palette.highlight,
-                    outlineEnabled = look.outlineW > 0.2f,
+                    outlineEnabled = !isCinematicLyrics && look.outlineW > 0.2f,
                     outlineColorArgb = palette.outline,
-                    outlineWidthDp = look.outlineW,
+                    outlineWidthDp = if (isCinematicLyrics) 0f else look.outlineW,
                     shadowEnabled = true,
                     shadowColorArgb = (0xCC000000L) or (palette.highlight and 0x00FFFFFFL),
-                    shadowRadiusDp = if (look.fill == TextFillStyle.DUAL_NEON_TUBE) 16f else 11f,
+                    shadowRadiusDp = if (look.fill == TextFillStyle.DUAL_NEON_TUBE || isCinematicLyrics) 16f else 11f,
                     animation = anim,
-                    position = recipe.position,
-                    verticalOffsetPercent = recipe.yPercent,
-                    fontSizeSp = adjustedSize,
-                    uppercase = isFlame || look.upper,
+                    position = if (isCinematicLyrics) SubtitlePosition.CENTER else recipe.position,
+                    verticalOffsetPercent = if (isCinematicLyrics) 0.50f else recipe.yPercent,
+                    fontSizeSp = if (isCinematicLyrics) 48f else adjustedSize,
+                    uppercase = !isCinematicLyrics && (isFlame || look.upper),
                     flameEnabled = isFlame,
                     flameColorPreset = if (isFlame) flamePreset else FlameColorPreset.ELECTRIC_BLUE,
                     flameCustomHexArgb = if (isFlame) flameHex else 0xFF00B4FF,
@@ -707,11 +710,19 @@ object NexaTextStyleCatalog {
                     flameSpeed = if (isFlame) (0.85f + (i % 5) * 0.12f) else 1.0f,
                     accentColorArgb = palette.accent,
                     textFillStyle = look.fill,
-                    backdropStyle = look.backdrop,
+                    backdropStyle = if (isCinematicLyrics) TextBackdropStyle.NONE else look.backdrop,
                     extrude3dDepthDp = look.extrude3d,
                     skewX = look.skewX,
                     letterSpacingEm = look.letterSpacing,
-                    effectSpeed = look.speed
+                    effectSpeed = look.speed,
+                    cinematicLyrics = if (isCinematicLyrics) {
+                        CinematicLyricsConfig(
+                            enabled = true,
+                            glowColorArgb = palette.highlight
+                        )
+                    } else {
+                        CinematicLyricsConfig()
+                    }
                 )
 
                 val accentPreview = if (isFlame) {

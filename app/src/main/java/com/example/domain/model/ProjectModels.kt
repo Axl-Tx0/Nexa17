@@ -49,6 +49,7 @@ enum class SubtitlePreset(val label: String, val description: String) {
     AESTHETIC_WAVE("Onda Aesthetic", "Letras flotantes en onda suave con halo luminoso"),
     RETRO_ARCADE("Retro Arcade", "Revelado tipo máquina de escribir 8-bit con cursor vivo"),
     KARAOKE("Karaoke", "Resaltado progresivo palabra por palabra"),
+    CINEMATIC_LYRICS("Cinematic Lyrics", "Edits cinematográficos con 3 tipografías y Golden Glow"),
     CINEMATIC("Cinematográfico", "Estética de cine con espaciado elegante"),
     MINIMAL("Minimalista", "Subtítulos limpios, modernos y sutiles"),
     TIKTOK("TikTok", "Alto impacto con contorno grueso y rebote")
@@ -102,6 +103,8 @@ enum class SubtitleFont(val label: String, @FontRes val fontRes: Int) {
     YELLOWTAIL("Yellowtail Neon", R.font.yellowtail),
     DANCING_SCRIPT("Dancing Script", R.font.dancing_script),
     GREAT_VIBES("Great Vibes", R.font.great_vibes),
+    ALLURA("Allura Script", R.font.allura),
+    MR_DAFOE("Mr Dafoe", R.font.mr_dafoe),
     SACRAMENTO("Sacramento Fine", R.font.sacramento),
     SATISFY("Satisfy Brush", R.font.satisfy),
     CAVEAT("Caveat Hand", R.font.caveat),
@@ -170,6 +173,7 @@ enum class SubtitleAnimation(val label: String) {
     CYBER_GRID("Malla Cyber"),
     SMOKE_MIST("Humo Etéreo"),
     GOLD_SPARKLE("Chispa Oro"),
+    CINEMATIC_GLOW("Cinematic Lyrics"),
     FADE("Fundido"),
     POP("Rebote"),
     SLIDE_UP("Deslizar"),
@@ -265,6 +269,38 @@ enum class SyncPreference(val label: String, val description: String) {
 }
 
 @Serializable
+data class CinematicLyricsConfig(
+    val enabled: Boolean = false,
+    val glowColorArgb: Long = 0xFFFFB52E,
+    val glowIntensity: Float = 1.0f,
+    val topFont: SubtitleFont = SubtitleFont.CORMORANT_GARAMOND,
+    val topFontItalic: Boolean = true,
+    val heroFont: SubtitleFont = SubtitleFont.CINZEL,
+    val bottomFont: SubtitleFont = SubtitleFont.MR_DAFOE,
+    val topSizeRatio: Float = 0.34f,
+    val heroSizeScale: Float = 1.0f,
+    val bottomSizeRatio: Float = 0.62f,
+    val topLetterSpacingEm: Float = 0.14f,
+    val heroLetterSpacingEm: Float = 0.08f,
+    val bottomLetterSpacingEm: Float = 0.01f,
+    val topGapRatio: Float = 0.08f,
+    val bottomOverlapRatio: Float = 0.24f,
+    val animationSpeed: Float = 1.0f,
+    val opacity: Float = 1.0f,
+    val blurAmount: Float = 1.0f,
+    val manualHighlightsByPhraseId: Map<String, List<Int>> = emptyMap()
+) {
+    companion object {
+        const val DEMO_PHRASE_KEY = "__demo__"
+        const val WARM_WHITE_ARGB = 0xFFFFF9E8L
+        const val GOLDEN_GLOW_ARGB = 0xFFFFB52EL
+        const val RED_GLOW_ARGB = 0xFFFF2A3BL
+        const val BLUE_GLOW_ARGB = 0xFF2DA8FFL
+        const val WHITE_GLOW_ARGB = 0xFFFFF9E8L
+    }
+}
+
+@Serializable
 data class SubtitleStyle(
     val preset: SubtitlePreset = SubtitlePreset.KARAOKE,
     val font: SubtitleFont = SubtitleFont.SPACE_GROTESK,
@@ -294,13 +330,20 @@ data class SubtitleStyle(
     val extrude3dDepthDp: Float = 0f,
     val skewX: Float = 0f,
     val letterSpacingEm: Float = 0.02f,
-    val effectSpeed: Float = 1.0f
+    val effectSpeed: Float = 1.0f,
+    val cinematicLyrics: CinematicLyricsConfig = CinematicLyricsConfig()
 ) {
     val isFlameProActive: Boolean
         get() = flameEnabled || preset == SubtitlePreset.FLAME_TEXT_PRO || animation == SubtitleAnimation.FLAME_PRO
 
+    val isCinematicLyricsActive: Boolean
+        get() = cinematicLyrics.enabled ||
+            preset == SubtitlePreset.CINEMATIC_LYRICS ||
+            animation == SubtitleAnimation.CINEMATIC_GLOW
+
     val hasContinuousVisualEffect: Boolean
         get() = isFlameProActive ||
+            isCinematicLyricsActive ||
             animation == SubtitleAnimation.GLITCH_RGB ||
             animation == SubtitleAnimation.ELECTRIC_LIGHTNING ||
             animation == SubtitleAnimation.CHROME_SHINE ||
@@ -480,6 +523,45 @@ data class SubtitleStyle(
                 fontSizeSp = 38f,
                 uppercase = false,
                 flameEnabled = false
+            )
+            SubtitlePreset.CINEMATIC_LYRICS -> SubtitleStyle(
+                preset = SubtitlePreset.CINEMATIC_LYRICS,
+                font = SubtitleFont.CINZEL,
+                primaryColorArgb = CinematicLyricsConfig.WARM_WHITE_ARGB,
+                highlightColorArgb = CinematicLyricsConfig.GOLDEN_GLOW_ARGB,
+                outlineEnabled = false,
+                outlineColorArgb = 0xFF000000,
+                outlineWidthDp = 0f,
+                shadowEnabled = true,
+                shadowColorArgb = 0xCCFFB52E,
+                shadowRadiusDp = 16f,
+                animation = SubtitleAnimation.CINEMATIC_GLOW,
+                position = SubtitlePosition.CENTER,
+                verticalOffsetPercent = 0.50f,
+                fontSizeSp = 48f,
+                uppercase = false,
+                flameEnabled = false,
+                letterSpacingEm = 0.08f,
+                cinematicLyrics = CinematicLyricsConfig(
+                    enabled = true,
+                    glowColorArgb = CinematicLyricsConfig.GOLDEN_GLOW_ARGB,
+                    glowIntensity = 1.0f,
+                    topFont = SubtitleFont.CORMORANT_GARAMOND,
+                    topFontItalic = true,
+                    heroFont = SubtitleFont.CINZEL,
+                    bottomFont = SubtitleFont.MR_DAFOE,
+                    topSizeRatio = 0.34f,
+                    heroSizeScale = 1.0f,
+                    bottomSizeRatio = 0.62f,
+                    topLetterSpacingEm = 0.14f,
+                    heroLetterSpacingEm = 0.08f,
+                    bottomLetterSpacingEm = 0.01f,
+                    topGapRatio = 0.08f,
+                    bottomOverlapRatio = 0.24f,
+                    animationSpeed = 1.0f,
+                    opacity = 1.0f,
+                    blurAmount = 1.0f
+                )
             )
             SubtitlePreset.CINEMATIC -> SubtitleStyle(
                 preset = SubtitlePreset.CINEMATIC,

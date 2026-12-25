@@ -28,6 +28,7 @@ class LyricFrameRenderer(private val context: Context) {
     private val typefaceCache = mutableMapOf<SubtitleFont, Typeface>()
     private val flameEngine = FlameTextEngine()
     private val specialEffectsRenderer = LyricSpecialEffectsRenderer()
+    private val cinematicLyricsRenderer = CinematicLyricsRenderer()
 
     companion object {
         private val WHITESPACE_REGEX = Regex("\\s+")
@@ -187,6 +188,30 @@ class LyricFrameRenderer(private val context: Context) {
         effectTimeMs: Long
     ) {
         val isFlamePro = style.isFlameProActive
+        if (style.isCinematicLyricsActive) {
+            val cinematicWords = if (activePhrase.words.isNotEmpty()) {
+                activePhrase.words
+            } else {
+                activePhrase.text.split(WHITESPACE_REGEX).filter { it.isNotBlank() }.map { token ->
+                    WordTiming(
+                        text = token,
+                        startMs = activePhrase.startMs,
+                        endMs = activePhrase.endMs
+                    )
+                }
+            }
+            cinematicLyricsRenderer.drawCinematicPhrase(
+                canvas = canvas,
+                width = width,
+                height = height,
+                timeMs = timeMs,
+                activePhrase = activePhrase,
+                rawWords = cinematicWords,
+                style = style,
+                resolveTypeface = ::resolveTypeface
+            )
+            return
+        }
         val referenceScale = (minOf(width, height) / 720f).coerceAtLeast(0.35f)
         val typeface = resolveTypeface(style.font)
         val textSizePx = style.fontSizeSp * 1.45f * referenceScale

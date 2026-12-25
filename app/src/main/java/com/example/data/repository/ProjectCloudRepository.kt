@@ -6,6 +6,7 @@ import com.example.R
 import com.example.core.OperationType
 import com.example.core.handleFirestoreError
 import com.example.domain.model.AspectRatioFormat
+import com.example.domain.model.CinematicLyricsConfig
 import com.example.domain.model.ExportQuality
 import com.example.domain.model.FlameColorPreset
 import com.example.domain.model.LyricPhrase
@@ -31,10 +32,16 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
+import kotlinx.serialization.json.Json
 
 private const val TAG = "ProjectCloudRepository"
 
 class ProjectCloudRepository(private val appContext: Context) {
+
+    private val jsonCodec = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
 
     private val db: FirebaseFirestore by lazy {
         val dbId = appContext.getString(R.string.firestore_database_id)
@@ -155,7 +162,10 @@ class ProjectCloudRepository(private val appContext: Context) {
             "extrude3dDepthDp" to style.extrude3dDepthDp.toDouble(),
             "skewX" to style.skewX.toDouble(),
             "letterSpacingEm" to style.letterSpacingEm.toDouble(),
-            "effectSpeed" to style.effectSpeed.toDouble()
+            "effectSpeed" to style.effectSpeed.toDouble(),
+            "cinematicLyricsJson" to runCatching {
+                jsonCodec.encodeToString(CinematicLyricsConfig.serializer(), style.cinematicLyrics)
+            }.getOrDefault("{}")
         )
 
         val phraseList = project.phrases.take(600).map { phrase ->
@@ -241,7 +251,12 @@ class ProjectCloudRepository(private val appContext: Context) {
             extrude3dDepthDp = (styleMap["extrude3dDepthDp"] as? Number)?.toFloat() ?: defaults.extrude3dDepthDp,
             skewX = (styleMap["skewX"] as? Number)?.toFloat() ?: defaults.skewX,
             letterSpacingEm = (styleMap["letterSpacingEm"] as? Number)?.toFloat() ?: defaults.letterSpacingEm,
-            effectSpeed = (styleMap["effectSpeed"] as? Number)?.toFloat() ?: defaults.effectSpeed
+            effectSpeed = (styleMap["effectSpeed"] as? Number)?.toFloat() ?: defaults.effectSpeed,
+            cinematicLyrics = (styleMap["cinematicLyricsJson"] as? String)?.let { raw ->
+                runCatching {
+                    jsonCodec.decodeFromString(CinematicLyricsConfig.serializer(), raw)
+                }.getOrNull()
+            } ?: defaults.cinematicLyrics
         )
 
         val rawPhrases = doc.get("phrases") as? List<Map<String, Any?>> ?: emptyList()

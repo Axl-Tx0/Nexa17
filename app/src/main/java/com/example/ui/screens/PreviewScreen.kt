@@ -395,7 +395,10 @@ fun PreviewScreen(
                         favoriteStyleIds = favoriteStyleIds,
                         recentStyleIds = recentStyleIds,
                         onToggleFavoriteStyle = onToggleFavoriteStyle,
-                        onRecordRecentStyle = onRecordRecentStyle
+                        onRecordRecentStyle = onRecordRecentStyle,
+                        phrases = project.phrases,
+                        previewSampleLine = project.phrases.firstOrNull()?.text
+                            ?: "En tu mirada encontré la paz"
                     )
                 }
             }

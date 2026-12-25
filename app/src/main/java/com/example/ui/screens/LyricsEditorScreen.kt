@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.MovieFilter
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Translate
@@ -60,6 +61,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -80,6 +82,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.domain.model.AspectRatioFormat
+import com.example.domain.model.LyricPhrase
 import com.example.domain.model.NexaTextStyleCatalog
 import com.example.domain.model.SubtitleAnimation
 import com.example.domain.model.SubtitleFont
@@ -90,6 +93,8 @@ import com.example.domain.model.TextBackdropStyle
 import com.example.domain.model.TextFillStyle
 import com.example.domain.model.VideoFitMode
 import com.example.domain.model.VideoProject
+import com.example.domain.model.WordTiming
+import com.example.ui.components.CinematicLyricsControlPanel
 import com.example.ui.components.FlameTextProControlPanel
 import com.example.ui.components.LyricOverlayCanvas
 import com.example.ui.components.NexaCard
@@ -180,12 +185,13 @@ fun LyricsEditorScreen(
     val spanishLineCount = project.spanishLyrics.lines().count { it.isNotBlank() }
     val wordCount = project.rawLyrics.split(Regex("\\s+")).count { it.isNotBlank() }
     val previewSampleLine = project.rawLyrics.lines().firstOrNull { it.isNotBlank() }
-        ?: if (project.subtitleStyle.isFlameProActive) {
-            "CAN YOU BAIL ME OUT"
-        } else {
-            "NEXA17 sincroniza tu voz cantada"
+        ?: when {
+            project.subtitleStyle.isCinematicLyricsActive -> "En tu mirada encontré la paz"
+            project.subtitleStyle.isFlameProActive -> "CAN YOU BAIL ME OUT"
+            else -> "NEXA17 sincroniza tu voz cantada"
         }
     val previewSampleSpanish = project.spanishLyrics.lines().firstOrNull { it.isNotBlank() }
+    var selectedCinematicPhraseIdx by remember { mutableIntStateOf(0) }
 
     Scaffold(
         containerColor = NexaVoidBlack,
@@ -495,7 +501,8 @@ fun LyricsEditorScreen(
                 IsolatedLyricPreviewCard(
                     style = project.subtitleStyle,
                     previewSampleLine = previewSampleLine,
-                    previewSampleSpanish = previewSampleSpanish
+                    previewSampleSpanish = previewSampleSpanish,
+                    selectedPhrase = project.phrases.getOrNull(selectedCinematicPhraseIdx)
                 )
             }
 
@@ -513,7 +520,11 @@ fun LyricsEditorScreen(
                     favoriteStyleIds = favoriteStyleIds,
                     recentStyleIds = recentStyleIds,
                     onToggleFavoriteStyle = onToggleFavoriteStyle,
-                    onRecordRecentStyle = onRecordRecentStyle
+                    onRecordRecentStyle = onRecordRecentStyle,
+                    phrases = project.phrases,
+                    previewSampleLine = previewSampleLine,
+                    selectedCinematicPhraseIndex = selectedCinematicPhraseIdx,
+                    onSelectCinematicPhraseIndex = { selectedCinematicPhraseIdx = it }
                 )
             }
 
@@ -824,9 +835,10 @@ private fun OnlineLyricsSearchDialog(
 private fun IsolatedLyricPreviewCard(
     style: SubtitleStyle,
     previewSampleLine: String,
-    previewSampleSpanish: String?
+    previewSampleSpanish: String?,
+    selectedPhrase: LyricPhrase? = null
 ) {
-    // Monotonic clock keeps flames burning continuously with zero loop jump at 3.6s
+    // Monotonic clock keeps flames/glow alive continuously with zero loop jump at 3.6s
     var monotonicMs by remember { mutableLongStateOf(0L) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -836,12 +848,43 @@ private fun IsolatedLyricPreviewCard(
     }
     val demoCycleMs = monotonicMs % 3600L
 
+    val previewPhrases = remember(style.isCinematicLyricsActive, selectedPhrase) {
+        if (style.isCinematicLyricsActive && selectedPhrase != null) {
+            val tokens = if (selectedPhrase.words.isNotEmpty()) {
+                selectedPhrase.words.map { it.text }
+            } else {
+                selectedPhrase.text.split(Regex("\\s+")).filter { it.isNotBlank() }
+            }
+            if (tokens.isEmpty()) {
+                emptyList()
+            } else {
+                val span = 3000L
+                val demoWords = tokens.mapIndexed { idx, w ->
+                    val ws = (span * idx) / tokens.size
+                    val we = (span * (idx + 1)) / tokens.size
+                    WordTiming(text = w, startMs = ws, endMs = we)
+                }
+                listOf(
+                    selectedPhrase.copy(
+                        startMs = 0L,
+                        endMs = 3600L,
+                        words = demoWords
+                    )
+                )
+            }
+        } else {
+            emptyList()
+        }
+    }
+
     NexaCard(highlighted = true) {
         SectionHeader(
             title = "Vista previa de subtítulos",
             subtitle = buildString {
                 append("${style.preset.label} · ${style.font.label}")
-                if (style.isFlameProActive) {
+                if (style.isCinematicLyricsActive) {
+                    append(" · 3 Tipografías Golden Glow")
+                } else if (style.isFlameProActive) {
                     append(" · Fuego ${style.flameColorPreset.label}")
                 }
                 if (!previewSampleSpanish.isNullOrBlank() && style.showSpanishSubtitle) {
@@ -856,6 +899,8 @@ private fun IsolatedLyricPreviewCard(
                 .fillMaxWidth()
                 .height(
                     when {
+                        style.isCinematicLyricsActive && hasBilingualPreview -> 252.dp
+                        style.isCinematicLyricsActive -> 228.dp
                         style.isFlameProActive && hasBilingualPreview -> 268.dp
                         style.isFlameProActive -> 224.dp
                         hasBilingualPreview -> 212.dp
@@ -873,7 +918,7 @@ private fun IsolatedLyricPreviewCard(
         ) {
             LyricOverlayCanvas(
                 currentTimeMs = demoCycleMs,
-                phrases = emptyList(),
+                phrases = previewPhrases,
                 style = style,
                 demoFallbackText = previewSampleLine,
                 demoFallbackSpanish = previewSampleSpanish,
@@ -897,8 +942,19 @@ fun SubtitleStyleEditorCard(
     favoriteStyleIds: List<String> = emptyList(),
     recentStyleIds: List<String> = emptyList(),
     onToggleFavoriteStyle: (String) -> Unit = {},
-    onRecordRecentStyle: (String) -> Unit = {}
+    onRecordRecentStyle: (String) -> Unit = {},
+    phrases: List<LyricPhrase> = emptyList(),
+    previewSampleLine: String = "En tu mirada encontré la paz",
+    selectedCinematicPhraseIndex: Int = 0,
+    onSelectCinematicPhraseIndex: (Int) -> Unit = {}
 ) {
+    var localCinematicPhraseIdx by remember { mutableIntStateOf(selectedCinematicPhraseIndex) }
+    val activeCinematicPhraseIdx = if (phrases.isNotEmpty()) {
+        selectedCinematicPhraseIndex.takeIf { it in phrases.indices }
+            ?: localCinematicPhraseIdx.coerceIn(0, phrases.lastIndex)
+    } else {
+        0
+    }
     var showAllFontsDialog by remember { mutableStateOf(false) }
 
     NexaCard {
@@ -934,6 +990,7 @@ fun SubtitleStyleEditorCard(
             items(SubtitlePreset.entries) { preset ->
                 val presetIcon = when (preset) {
                     SubtitlePreset.FLAME_TEXT_PRO -> Icons.Default.LocalFireDepartment
+                    SubtitlePreset.CINEMATIC_LYRICS -> Icons.Default.MovieFilter
                     SubtitlePreset.CYBER_GLITCH -> Icons.Default.BlurOn
                     SubtitlePreset.STORM_ELECTRIC -> Icons.Default.Bolt
                     SubtitlePreset.CHROME_LUXE -> Icons.Default.AutoAwesome
@@ -966,6 +1023,21 @@ fun SubtitleStyleEditorCard(
         }
 
         Spacer(modifier = Modifier.height(14.dp))
+
+        // Dedicated Cinematic Lyrics 3-Tier Golden Glow Controls
+        CinematicLyricsControlPanel(
+            style = style,
+            phrases = phrases,
+            previewSampleLine = previewSampleLine,
+            selectedPhraseIndex = activeCinematicPhraseIdx,
+            onSelectPhraseIndex = { idx ->
+                localCinematicPhraseIdx = idx
+                onSelectCinematicPhraseIndex(idx)
+            },
+            onUpdateStyle = onUpdateStyle
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
 
         // Dedicated FLAME TEXT PRO Engine Controls (Color, HEX, Intensity, Speed)
         FlameTextProControlPanel(
@@ -1088,22 +1160,30 @@ fun SubtitleStyleEditorCard(
                     SubtitleAnimation.ECHO_TRAIL -> Icons.Default.Waves
                     SubtitleAnimation.TYPEWRITER,
                     SubtitleAnimation.MATRIX_RAIN -> Icons.Default.Keyboard
+                    SubtitleAnimation.CINEMATIC_GLOW -> Icons.Default.MovieFilter
                     else -> null
                 }
                 FilterChip(
                     selected = style.animation == anim,
                     onClick = {
                         onUpdateStyle { current ->
-                            if (anim == SubtitleAnimation.FLAME_PRO) {
-                                current.copy(
+                            when (anim) {
+                                SubtitleAnimation.FLAME_PRO -> current.copy(
                                     animation = anim,
-                                    flameEnabled = true
+                                    flameEnabled = true,
+                                    cinematicLyrics = current.cinematicLyrics.copy(enabled = false)
                                 )
-                            } else {
-                                current.copy(
+                                SubtitleAnimation.CINEMATIC_GLOW -> current.copy(
+                                    animation = anim,
+                                    preset = SubtitlePreset.CINEMATIC_LYRICS,
+                                    flameEnabled = false,
+                                    cinematicLyrics = current.cinematicLyrics.copy(enabled = true)
+                                )
+                                else -> current.copy(
                                     animation = anim,
                                     flameEnabled = false,
-                                    preset = if (current.preset == SubtitlePreset.FLAME_TEXT_PRO) {
+                                    cinematicLyrics = current.cinematicLyrics.copy(enabled = false),
+                                    preset = if (current.preset == SubtitlePreset.FLAME_TEXT_PRO || current.preset == SubtitlePreset.CINEMATIC_LYRICS) {
                                         when (anim) {
                                             SubtitleAnimation.GLITCH_RGB -> SubtitlePreset.CYBER_GLITCH
                                             SubtitleAnimation.ELECTRIC_LIGHTNING -> SubtitlePreset.STORM_ELECTRIC
