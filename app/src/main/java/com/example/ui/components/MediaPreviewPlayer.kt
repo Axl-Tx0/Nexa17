@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.view.LayoutInflater
+import android.view.TextureView
 import android.view.ViewGroup
 import androidx.annotation.OptIn
 import androidx.compose.foundation.Canvas
@@ -528,6 +529,8 @@ fun NexaVideoStage(
 ) {
     val context = LocalContext.current
     var stageHeightPx by remember { mutableIntStateOf(1) }
+    var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
+    var videoTextureView by remember { mutableStateOf<TextureView?>(null) }
     val latestOffsetPercent by rememberUpdatedState(style.verticalOffsetPercent)
     val latestOnDrag by rememberUpdatedState(onDragVerticalOffset)
     val blurBackdropBitmap by produceState<Bitmap?>(
@@ -610,6 +613,9 @@ fun NexaVideoStage(
                             ViewGroup.LayoutParams.MATCH_PARENT
                         )
                         player = videoPlayer
+                    }.also { pv ->
+                        playerViewRef = pv
+                        videoTextureView = pv.videoSurfaceView as? TextureView
                     }
                 },
                 update = { view ->
@@ -618,6 +624,11 @@ fun NexaVideoStage(
                     }
                     if (view.resizeMode != targetResizeMode) {
                         view.resizeMode = targetResizeMode
+                    }
+                    playerViewRef = view
+                    val tv = view.videoSurfaceView as? TextureView
+                    if (tv !== videoTextureView) {
+                        videoTextureView = tv
                     }
                 },
                 modifier = Modifier.fillMaxSize()
@@ -661,14 +672,29 @@ fun NexaVideoStage(
         }
 
         if (showLyrics) {
-            LyricOverlayCanvas(
-                currentTimeMs = currentTimeMs,
-                phrases = phrases,
-                style = style,
-                demoFallbackText = demoFallbackText,
-                showWatermark = showWatermark,
-                modifier = Modifier.fillMaxSize()
-            )
+            if (style.isInvertedBoldActive) {
+                InvertedBoldVideoPreviewOverlay(
+                    playerViewRef = playerViewRef,
+                    videoTextureView = videoTextureView,
+                    hasVideo = hasVideo,
+                    backgroundImageUri = backgroundImageUri,
+                    currentTimeMs = currentTimeMs,
+                    phrases = phrases,
+                    style = style,
+                    demoFallbackText = demoFallbackText,
+                    showWatermark = showWatermark,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                LyricOverlayCanvas(
+                    currentTimeMs = currentTimeMs,
+                    phrases = phrases,
+                    style = style,
+                    demoFallbackText = demoFallbackText,
+                    showWatermark = showWatermark,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
 
         if (showSafeZones) {

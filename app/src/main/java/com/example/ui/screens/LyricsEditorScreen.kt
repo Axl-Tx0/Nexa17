@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.GridView
@@ -96,6 +97,9 @@ import com.example.domain.model.VideoProject
 import com.example.domain.model.WordTiming
 import com.example.ui.components.CinematicLyricsControlPanel
 import com.example.ui.components.FlameTextProControlPanel
+import com.example.ui.components.InvertedBoldAnimatedThumbnail
+import com.example.ui.components.InvertedBoldControlPanel
+import com.example.ui.components.InvertedBoldLiveDemoCanvas
 import com.example.ui.components.LyricOverlayCanvas
 import com.example.ui.components.NexaCard
 import com.example.ui.components.NexaColorSelectorRow
@@ -186,6 +190,7 @@ fun LyricsEditorScreen(
     val wordCount = project.rawLyrics.split(Regex("\\s+")).count { it.isNotBlank() }
     val previewSampleLine = project.rawLyrics.lines().firstOrNull { it.isNotBlank() }
         ?: when {
+            project.subtitleStyle.isInvertedBoldActive -> "WHEN I HAD YOU BAD"
             project.subtitleStyle.isCinematicLyricsActive -> "En tu mirada encontré la paz"
             project.subtitleStyle.isFlameProActive -> "CAN YOU BAIL ME OUT"
             else -> "NEXA17 sincroniza tu voz cantada"
@@ -882,7 +887,9 @@ private fun IsolatedLyricPreviewCard(
             title = "Vista previa de subtítulos",
             subtitle = buildString {
                 append("${style.preset.label} · ${style.font.label}")
-                if (style.isCinematicLyricsActive) {
+                if (style.isInvertedBoldActive) {
+                    append(" · Difference en vivo")
+                } else if (style.isCinematicLyricsActive) {
                     append(" · 3 Tipografías Golden Glow")
                 } else if (style.isFlameProActive) {
                     append(" · Fuego ${style.flameColorPreset.label}")
@@ -899,6 +906,7 @@ private fun IsolatedLyricPreviewCard(
                 .fillMaxWidth()
                 .height(
                     when {
+                        style.isInvertedBoldActive -> 208.dp
                         style.isCinematicLyricsActive && hasBilingualPreview -> 252.dp
                         style.isCinematicLyricsActive -> 228.dp
                         style.isFlameProActive && hasBilingualPreview -> 268.dp
@@ -916,15 +924,26 @@ private fun IsolatedLyricPreviewCard(
                 .border(1.dp, NexaSurfaceBorder, RoundedCornerShape(14.dp))
                 .testTag("lyrics_live_preview_box")
         ) {
-            LyricOverlayCanvas(
-                currentTimeMs = demoCycleMs,
-                phrases = previewPhrases,
-                style = style,
-                demoFallbackText = previewSampleLine,
-                demoFallbackSpanish = previewSampleSpanish,
-                effectTimeMs = monotonicMs,
-                modifier = Modifier.fillMaxSize()
-            )
+            if (style.isInvertedBoldActive) {
+                InvertedBoldLiveDemoCanvas(
+                    currentTimeMs = demoCycleMs,
+                    effectTimeMs = monotonicMs,
+                    phrases = previewPhrases,
+                    demoFallbackText = previewSampleLine,
+                    style = style,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                LyricOverlayCanvas(
+                    currentTimeMs = demoCycleMs,
+                    phrases = previewPhrases,
+                    style = style,
+                    demoFallbackText = previewSampleLine,
+                    demoFallbackSpanish = previewSampleSpanish,
+                    effectTimeMs = monotonicMs,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
     }
 }
@@ -991,6 +1010,7 @@ fun SubtitleStyleEditorCard(
                 val presetIcon = when (preset) {
                     SubtitlePreset.FLAME_TEXT_PRO -> Icons.Default.LocalFireDepartment
                     SubtitlePreset.CINEMATIC_LYRICS -> Icons.Default.MovieFilter
+                    SubtitlePreset.INVERTED_BOLD -> Icons.Default.Contrast
                     SubtitlePreset.CYBER_GLITCH -> Icons.Default.BlurOn
                     SubtitlePreset.STORM_ELECTRIC -> Icons.Default.Bolt
                     SubtitlePreset.CHROME_LUXE -> Icons.Default.AutoAwesome
@@ -1022,7 +1042,26 @@ fun SubtitleStyleEditorCard(
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Animated INVERTED BOLD thumbnail card directly inside the style selector
+        InvertedBoldAnimatedThumbnail(
+            selected = style.isInvertedBoldActive,
+            onClick = { onApplyPreset(SubtitlePreset.INVERTED_BOLD) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(84.dp)
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Dedicated INVERTED BOLD Controls (Difference toggle, intensity, size, width, spacing, 1-5 words, position)
+        InvertedBoldControlPanel(
+            style = style,
+            onUpdateStyle = onUpdateStyle
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
 
         // Dedicated Cinematic Lyrics 3-Tier Golden Glow Controls
         CinematicLyricsControlPanel(
@@ -1161,6 +1200,7 @@ fun SubtitleStyleEditorCard(
                     SubtitleAnimation.TYPEWRITER,
                     SubtitleAnimation.MATRIX_RAIN -> Icons.Default.Keyboard
                     SubtitleAnimation.CINEMATIC_GLOW -> Icons.Default.MovieFilter
+                    SubtitleAnimation.INVERTED_DIFF -> Icons.Default.Contrast
                     else -> null
                 }
                 FilterChip(
@@ -1171,19 +1211,40 @@ fun SubtitleStyleEditorCard(
                                 SubtitleAnimation.FLAME_PRO -> current.copy(
                                     animation = anim,
                                     flameEnabled = true,
-                                    cinematicLyrics = current.cinematicLyrics.copy(enabled = false)
+                                    cinematicLyrics = current.cinematicLyrics.copy(enabled = false),
+                                    invertedBold = current.invertedBold.copy(enabled = false)
                                 )
                                 SubtitleAnimation.CINEMATIC_GLOW -> current.copy(
                                     animation = anim,
                                     preset = SubtitlePreset.CINEMATIC_LYRICS,
                                     flameEnabled = false,
-                                    cinematicLyrics = current.cinematicLyrics.copy(enabled = true)
+                                    cinematicLyrics = current.cinematicLyrics.copy(enabled = true),
+                                    invertedBold = current.invertedBold.copy(enabled = false)
+                                )
+                                SubtitleAnimation.INVERTED_DIFF -> current.copy(
+                                    animation = anim,
+                                    preset = SubtitlePreset.INVERTED_BOLD,
+                                    font = SubtitleFont.ARCHIVO_BLACK,
+                                    primaryColorArgb = 0xFFFFFFFFL,
+                                    outlineEnabled = false,
+                                    outlineWidthDp = 0f,
+                                    shadowEnabled = false,
+                                    shadowRadiusDp = 0f,
+                                    uppercase = true,
+                                    flameEnabled = false,
+                                    cinematicLyrics = current.cinematicLyrics.copy(enabled = false),
+                                    invertedBold = current.invertedBold.copy(enabled = true)
                                 )
                                 else -> current.copy(
                                     animation = anim,
                                     flameEnabled = false,
                                     cinematicLyrics = current.cinematicLyrics.copy(enabled = false),
-                                    preset = if (current.preset == SubtitlePreset.FLAME_TEXT_PRO || current.preset == SubtitlePreset.CINEMATIC_LYRICS) {
+                                    invertedBold = current.invertedBold.copy(enabled = false),
+                                    preset = if (
+                                        current.preset == SubtitlePreset.FLAME_TEXT_PRO ||
+                                        current.preset == SubtitlePreset.CINEMATIC_LYRICS ||
+                                        current.preset == SubtitlePreset.INVERTED_BOLD
+                                    ) {
                                         when (anim) {
                                             SubtitleAnimation.GLITCH_RGB -> SubtitlePreset.CYBER_GLITCH
                                             SubtitleAnimation.ELECTRIC_LIGHTNING -> SubtitlePreset.STORM_ELECTRIC

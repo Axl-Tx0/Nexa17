@@ -9,6 +9,7 @@ import com.example.domain.model.AspectRatioFormat
 import com.example.domain.model.CinematicLyricsConfig
 import com.example.domain.model.ExportQuality
 import com.example.domain.model.FlameColorPreset
+import com.example.domain.model.InvertedBoldConfig
 import com.example.domain.model.LyricPhrase
 import com.example.domain.model.SubtitleAnimation
 import com.example.domain.model.SubtitleFont
@@ -165,6 +166,9 @@ class ProjectCloudRepository(private val appContext: Context) {
             "effectSpeed" to style.effectSpeed.toDouble(),
             "cinematicLyricsJson" to runCatching {
                 jsonCodec.encodeToString(CinematicLyricsConfig.serializer(), style.cinematicLyrics)
+            }.getOrDefault("{}"),
+            "invertedBoldJson" to runCatching {
+                jsonCodec.encodeToString(InvertedBoldConfig.serializer(), style.invertedBold)
             }.getOrDefault("{}")
         )
 
@@ -256,7 +260,12 @@ class ProjectCloudRepository(private val appContext: Context) {
                 runCatching {
                     jsonCodec.decodeFromString(CinematicLyricsConfig.serializer(), raw)
                 }.getOrNull()
-            } ?: defaults.cinematicLyrics
+            } ?: defaults.cinematicLyrics,
+            invertedBold = (styleMap["invertedBoldJson"] as? String)?.let { raw ->
+                runCatching {
+                    jsonCodec.decodeFromString(InvertedBoldConfig.serializer(), raw)
+                }.getOrNull()
+            } ?: defaults.invertedBold
         )
 
         val rawPhrases = doc.get("phrases") as? List<Map<String, Any?>> ?: emptyList()

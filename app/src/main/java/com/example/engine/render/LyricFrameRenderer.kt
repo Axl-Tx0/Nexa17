@@ -29,6 +29,7 @@ class LyricFrameRenderer(private val context: Context) {
     private val flameEngine = FlameTextEngine()
     private val specialEffectsRenderer = LyricSpecialEffectsRenderer()
     private val cinematicLyricsRenderer = CinematicLyricsRenderer()
+    private val invertedBoldRenderer = InvertedBoldRenderer()
 
     companion object {
         private val WHITESPACE_REGEX = Regex("\\s+")
@@ -152,6 +153,11 @@ class LyricFrameRenderer(private val context: Context) {
         }
     }
 
+    fun drawWatermarkOnly(canvas: Canvas, width: Float, height: Float) {
+        if (width <= 0f || height <= 0f) return
+        drawNexaWatermark(canvas = canvas, width = width, height = height)
+    }
+
     private fun drawNexaWatermark(canvas: Canvas, width: Float, height: Float) {
         val referenceScale = (minOf(width, height) / 720f).coerceAtLeast(0.35f)
         val wmTypeface = resolveTypeface(SubtitleFont.PLUS_JAKARTA_SANS)
@@ -209,6 +215,19 @@ class LyricFrameRenderer(private val context: Context) {
                 rawWords = cinematicWords,
                 style = style,
                 resolveTypeface = ::resolveTypeface
+            )
+            return
+        }
+        if (style.isInvertedBoldActive) {
+            invertedBoldRenderer.drawTextMask(
+                canvas = canvas,
+                width = width,
+                height = height,
+                timeMs = timeMs,
+                activePhrase = activePhrase,
+                style = style,
+                resolveTypeface = ::resolveTypeface,
+                usePureWhiteMask = false
             )
             return
         }

@@ -108,9 +108,9 @@ class FlameTextProTest {
 
     @Test
     fun allPresetsFontsAndSpecialEffectsBuildValidStyles() {
-        assertEquals(12, SubtitlePreset.entries.size)
+        assertEquals(13, SubtitlePreset.entries.size)
         assertEquals(81, SubtitleFont.entries.size)
-        assertEquals(37, SubtitleAnimation.entries.size)
+        assertEquals(38, SubtitleAnimation.entries.size)
 
         SubtitlePreset.entries.forEach { preset ->
             val style = SubtitleStyle.forPreset(preset)

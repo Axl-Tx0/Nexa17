@@ -582,58 +582,68 @@ private fun CatalogStyleMiniCard(
                 .fillMaxSize()
                 .padding(horizontal = 6.dp, vertical = 7.dp)
         ) {
-            // Miniature preview reflecting real font, gradient/hollow, backdrop hint & skew
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp)
-                    .then(
-                        if (hasPillBackdrop) {
-                            Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(accentColor.copy(alpha = 0.14f))
-                                .border(0.8.dp, accentColor.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+            if (template.style.isInvertedBoldActive) {
+                InvertedBoldAnimatedThumbnail(
+                    selected = selected,
+                    onClick = onClick,
+                    compact = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                )
+            } else {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .then(
+                            if (hasPillBackdrop) {
+                                Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(accentColor.copy(alpha = 0.14f))
+                                    .border(0.8.dp, accentColor.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                            } else {
+                                Modifier
+                            }
+                        )
+                ) {
+                    Text(
+                        text = sampleText,
+                        style = if (textBrush != null && !isHollow) {
+                            TextStyle(
+                                fontFamily = fontFamily,
+                                fontSize = previewSizeSp,
+                                brush = textBrush,
+                                letterSpacing = (template.style.letterSpacingEm * 10f).sp,
+                                shadow = Shadow(
+                                    color = accentColor,
+                                    offset = if (template.style.extrude3dDepthDp > 1f) Offset(2f, 2f) else Offset.Zero,
+                                    blurRadius = 12f
+                                )
+                            )
                         } else {
-                            Modifier
+                            TextStyle(
+                                fontFamily = fontFamily,
+                                fontSize = previewSizeSp,
+                                color = if (isHollow) accentColor else primaryColor,
+                                letterSpacing = (template.style.letterSpacingEm * 10f).sp,
+                                shadow = Shadow(
+                                    color = accentColor,
+                                    offset = if (template.style.extrude3dDepthDp > 1f) Offset(2.5f, 2.5f) else Offset.Zero,
+                                    blurRadius = if (isHollow) 16f else 12f
+                                )
+                            )
+                        },
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Clip,
+                        modifier = Modifier.graphicsLayer {
+                            rotationZ = template.style.skewX * 22f
                         }
                     )
-            ) {
-            Text(
-                text = sampleText,
-                style = if (textBrush != null && !isHollow) {
-                    TextStyle(
-                        fontFamily = fontFamily,
-                        fontSize = previewSizeSp,
-                        brush = textBrush,
-                        letterSpacing = (template.style.letterSpacingEm * 10f).sp,
-                        shadow = Shadow(
-                            color = accentColor,
-                            offset = if (template.style.extrude3dDepthDp > 1f) Offset(2f, 2f) else Offset.Zero,
-                            blurRadius = 12f
-                        )
-                    )
-                } else {
-                    TextStyle(
-                        fontFamily = fontFamily,
-                        fontSize = previewSizeSp,
-                        color = if (isHollow) accentColor else primaryColor,
-                        letterSpacing = (template.style.letterSpacingEm * 10f).sp,
-                        shadow = Shadow(
-                            color = accentColor,
-                            offset = if (template.style.extrude3dDepthDp > 1f) Offset(2.5f, 2.5f) else Offset.Zero,
-                            blurRadius = if (isHollow) 16f else 12f
-                        )
-                    )
-                },
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Clip,
-                modifier = Modifier.graphicsLayer {
-                    rotationZ = template.style.skewX * 22f
                 }
-            )
-        }
+            }
 
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,

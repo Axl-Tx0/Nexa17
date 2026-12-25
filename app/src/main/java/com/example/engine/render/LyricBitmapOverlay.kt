@@ -26,7 +26,8 @@ class LyricBitmapOverlay(
     private val style: SubtitleStyle,
     private val frameWidth: Int,
     private val frameHeight: Int,
-    private val showWatermark: Boolean = false
+    private val showWatermark: Boolean = false,
+    private val watermarkOnly: Boolean = false
 ) : BitmapOverlay() {
 
     private val renderer = LyricFrameRenderer(context)
@@ -60,16 +61,26 @@ class LyricBitmapOverlay(
         canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
 
         val timeMs = (presentationTimeUs / 1000L).coerceAtLeast(0L)
-        renderer.drawFrame(
-            canvas = canvas,
-            width = bitmap.width.toFloat(),
-            height = bitmap.height.toFloat(),
-            timeMs = timeMs,
-            phrases = phrases,
-            style = style,
-            effectTimeMs = timeMs,
-            showWatermark = showWatermark
-        )
+        if (watermarkOnly) {
+            if (showWatermark) {
+                renderer.drawWatermarkOnly(
+                    canvas = canvas,
+                    width = bitmap.width.toFloat(),
+                    height = bitmap.height.toFloat()
+                )
+            }
+        } else {
+            renderer.drawFrame(
+                canvas = canvas,
+                width = bitmap.width.toFloat(),
+                height = bitmap.height.toFloat(),
+                timeMs = timeMs,
+                phrases = phrases,
+                style = style,
+                effectTimeMs = timeMs,
+                showWatermark = showWatermark
+            )
+        }
         return bitmap
     }
 

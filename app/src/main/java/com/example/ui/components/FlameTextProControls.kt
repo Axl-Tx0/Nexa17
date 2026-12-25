@@ -134,7 +134,9 @@ fun FlameTextProControlPanel(
                             if (enabled) {
                                 current.copy(
                                     flameEnabled = true,
-                                    uppercase = true
+                                    uppercase = true,
+                                    cinematicLyrics = current.cinematicLyrics.copy(enabled = false),
+                                    invertedBold = current.invertedBold.copy(enabled = false)
                                 )
                             } else {
                                 current.copy(

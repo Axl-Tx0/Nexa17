@@ -445,11 +445,11 @@ object NexaTextStyleCatalog {
                 SubtitleFont.BEBAS_NEUE, SubtitleFont.ANTON, SubtitleFont.ARCHIVO_BLACK, SubtitleFont.KANIT,
                 SubtitleFont.SPACE_GROTESK, SubtitleFont.BANGERS, SubtitleFont.TEKO, SubtitleFont.STAATLICHES,
                 SubtitleFont.FJALLA_ONE, SubtitleFont.OSWALD, SubtitleFont.SAIRA_CONDENSED, SubtitleFont.EXO_2,
-                SubtitleFont.MONTSERRAT
+                SubtitleFont.MONTSERRAT, SubtitleFont.RUSSO_ONE
             ),
             animations = listOf(
-                SubtitleAnimation.POP, SubtitleAnimation.GLOW, SubtitleAnimation.SHAKE_BASS,
-                SubtitleAnimation.ECHO_TRAIL, SubtitleAnimation.NONE
+                SubtitleAnimation.INVERTED_DIFF, SubtitleAnimation.POP, SubtitleAnimation.GLOW,
+                SubtitleAnimation.SHAKE_BASS, SubtitleAnimation.ECHO_TRAIL, SubtitleAnimation.NONE
             ),
             palettes = listOf(
                 StudioPalette("TikTok Cian", 0xFFFFFFFF, 0xFF38BDF8, 0xFF007BFF, 0xFF000000),
@@ -675,9 +675,11 @@ object NexaTextStyleCatalog {
                 }
 
                 val isCinematicLyrics = anim == SubtitleAnimation.CINEMATIC_GLOW
+                val isInvertedBold = anim == SubtitleAnimation.INVERTED_DIFF
                 val presetForStyle = when {
                     isFlame -> SubtitlePreset.FLAME_TEXT_PRO
                     isCinematicLyrics -> SubtitlePreset.CINEMATIC_LYRICS
+                    isInvertedBold -> SubtitlePreset.INVERTED_BOLD
                     anim == SubtitleAnimation.GLITCH_RGB -> SubtitlePreset.CYBER_GLITCH
                     anim == SubtitleAnimation.ELECTRIC_LIGHTNING -> SubtitlePreset.STORM_ELECTRIC
                     anim == SubtitleAnimation.CHROME_SHINE -> SubtitlePreset.CHROME_LUXE
@@ -692,17 +694,17 @@ object NexaTextStyleCatalog {
                     font = font,
                     primaryColorArgb = palette.primary,
                     highlightColorArgb = palette.highlight,
-                    outlineEnabled = !isCinematicLyrics && look.outlineW > 0.2f,
+                    outlineEnabled = !isCinematicLyrics && !isInvertedBold && look.outlineW > 0.2f,
                     outlineColorArgb = palette.outline,
-                    outlineWidthDp = if (isCinematicLyrics) 0f else look.outlineW,
-                    shadowEnabled = true,
+                    outlineWidthDp = if (isCinematicLyrics || isInvertedBold) 0f else look.outlineW,
+                    shadowEnabled = !isInvertedBold,
                     shadowColorArgb = (0xCC000000L) or (palette.highlight and 0x00FFFFFFL),
-                    shadowRadiusDp = if (look.fill == TextFillStyle.DUAL_NEON_TUBE || isCinematicLyrics) 16f else 11f,
+                    shadowRadiusDp = if (isInvertedBold) 0f else if (look.fill == TextFillStyle.DUAL_NEON_TUBE || isCinematicLyrics) 16f else 11f,
                     animation = anim,
-                    position = if (isCinematicLyrics) SubtitlePosition.CENTER else recipe.position,
-                    verticalOffsetPercent = if (isCinematicLyrics) 0.50f else recipe.yPercent,
-                    fontSizeSp = if (isCinematicLyrics) 48f else adjustedSize,
-                    uppercase = !isCinematicLyrics && (isFlame || look.upper),
+                    position = if (isCinematicLyrics || isInvertedBold) SubtitlePosition.CENTER else recipe.position,
+                    verticalOffsetPercent = if (isCinematicLyrics || isInvertedBold) 0.50f else recipe.yPercent,
+                    fontSizeSp = if (isCinematicLyrics) 48f else if (isInvertedBold) 40f else adjustedSize,
+                    uppercase = if (isInvertedBold) true else !isCinematicLyrics && (isFlame || look.upper),
                     flameEnabled = isFlame,
                     flameColorPreset = if (isFlame) flamePreset else FlameColorPreset.ELECTRIC_BLUE,
                     flameCustomHexArgb = if (isFlame) flameHex else 0xFF00B4FF,
@@ -710,10 +712,10 @@ object NexaTextStyleCatalog {
                     flameSpeed = if (isFlame) (0.85f + (i % 5) * 0.12f) else 1.0f,
                     accentColorArgb = palette.accent,
                     textFillStyle = look.fill,
-                    backdropStyle = if (isCinematicLyrics) TextBackdropStyle.NONE else look.backdrop,
-                    extrude3dDepthDp = look.extrude3d,
+                    backdropStyle = if (isCinematicLyrics || isInvertedBold) TextBackdropStyle.NONE else look.backdrop,
+                    extrude3dDepthDp = if (isInvertedBold) 0f else look.extrude3d,
                     skewX = look.skewX,
-                    letterSpacingEm = look.letterSpacing,
+                    letterSpacingEm = if (isInvertedBold) InvertedBoldConfig.DEFAULT_LETTER_SPACING_EM else look.letterSpacing,
                     effectSpeed = look.speed,
                     cinematicLyrics = if (isCinematicLyrics) {
                         CinematicLyricsConfig(
@@ -722,6 +724,19 @@ object NexaTextStyleCatalog {
                         )
                     } else {
                         CinematicLyricsConfig()
+                    },
+                    invertedBold = if (isInvertedBold) {
+                        InvertedBoldConfig(
+                            enabled = true,
+                            invertEnabled = true,
+                            invertIntensity = 1.0f,
+                            horizontalScale = InvertedBoldConfig.DEFAULT_HORIZONTAL_SCALE,
+                            letterSpacingEm = InvertedBoldConfig.DEFAULT_LETTER_SPACING_EM,
+                            sizeScale = 1.0f,
+                            wordsPerGroup = 1
+                        )
+                    } else {
+                        InvertedBoldConfig()
                     }
                 )
 

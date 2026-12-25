@@ -50,6 +50,7 @@ enum class SubtitlePreset(val label: String, val description: String) {
     RETRO_ARCADE("Retro Arcade", "Revelado tipo máquina de escribir 8-bit con cursor vivo"),
     KARAOKE("Karaoke", "Resaltado progresivo palabra por palabra"),
     CINEMATIC_LYRICS("Cinematic Lyrics", "Edits cinematográficos con 3 tipografías y Golden Glow"),
+    INVERTED_BOLD("INVERTED BOLD", "Ultra ancho con inversión de color Difference en tiempo real"),
     CINEMATIC("Cinematográfico", "Estética de cine con espaciado elegante"),
     MINIMAL("Minimalista", "Subtítulos limpios, modernos y sutiles"),
     TIKTOK("TikTok", "Alto impacto con contorno grueso y rebote")
@@ -174,6 +175,7 @@ enum class SubtitleAnimation(val label: String) {
     SMOKE_MIST("Humo Etéreo"),
     GOLD_SPARKLE("Chispa Oro"),
     CINEMATIC_GLOW("Cinematic Lyrics"),
+    INVERTED_DIFF("Inverted Bold"),
     FADE("Fundido"),
     POP("Rebote"),
     SLIDE_UP("Deslizar"),
@@ -301,6 +303,25 @@ data class CinematicLyricsConfig(
 }
 
 @Serializable
+data class InvertedBoldConfig(
+    val enabled: Boolean = false,
+    val invertEnabled: Boolean = true,
+    val invertIntensity: Float = 1.0f,
+    val horizontalScale: Float = 1.42f,
+    val letterSpacingEm: Float = -0.03f,
+    val sizeScale: Float = 1.0f,
+    val wordsPerGroup: Int = 1
+) {
+    companion object {
+        const val PURE_WHITE_ARGB = 0xFFFFFFFFL
+        const val DEFAULT_HORIZONTAL_SCALE = 1.42f
+        const val DEFAULT_LETTER_SPACING_EM = -0.03f
+        const val MIN_WORDS = 1
+        const val MAX_WORDS = 5
+    }
+}
+
+@Serializable
 data class SubtitleStyle(
     val preset: SubtitlePreset = SubtitlePreset.KARAOKE,
     val font: SubtitleFont = SubtitleFont.SPACE_GROTESK,
@@ -331,7 +352,8 @@ data class SubtitleStyle(
     val skewX: Float = 0f,
     val letterSpacingEm: Float = 0.02f,
     val effectSpeed: Float = 1.0f,
-    val cinematicLyrics: CinematicLyricsConfig = CinematicLyricsConfig()
+    val cinematicLyrics: CinematicLyricsConfig = CinematicLyricsConfig(),
+    val invertedBold: InvertedBoldConfig = InvertedBoldConfig()
 ) {
     val isFlameProActive: Boolean
         get() = flameEnabled || preset == SubtitlePreset.FLAME_TEXT_PRO || animation == SubtitleAnimation.FLAME_PRO
@@ -341,9 +363,15 @@ data class SubtitleStyle(
             preset == SubtitlePreset.CINEMATIC_LYRICS ||
             animation == SubtitleAnimation.CINEMATIC_GLOW
 
+    val isInvertedBoldActive: Boolean
+        get() = invertedBold.enabled ||
+            preset == SubtitlePreset.INVERTED_BOLD ||
+            animation == SubtitleAnimation.INVERTED_DIFF
+
     val hasContinuousVisualEffect: Boolean
         get() = isFlameProActive ||
             isCinematicLyricsActive ||
+            isInvertedBoldActive ||
             animation == SubtitleAnimation.GLITCH_RGB ||
             animation == SubtitleAnimation.ELECTRIC_LIGHTNING ||
             animation == SubtitleAnimation.CHROME_SHINE ||
@@ -561,6 +589,37 @@ data class SubtitleStyle(
                     animationSpeed = 1.0f,
                     opacity = 1.0f,
                     blurAmount = 1.0f
+                )
+            )
+            SubtitlePreset.INVERTED_BOLD -> SubtitleStyle(
+                preset = SubtitlePreset.INVERTED_BOLD,
+                font = SubtitleFont.ARCHIVO_BLACK,
+                primaryColorArgb = InvertedBoldConfig.PURE_WHITE_ARGB,
+                highlightColorArgb = InvertedBoldConfig.PURE_WHITE_ARGB,
+                outlineEnabled = false,
+                outlineColorArgb = 0xFF000000,
+                outlineWidthDp = 0f,
+                shadowEnabled = false,
+                shadowColorArgb = 0x00000000,
+                shadowRadiusDp = 0f,
+                animation = SubtitleAnimation.INVERTED_DIFF,
+                position = SubtitlePosition.CENTER,
+                verticalOffsetPercent = 0.50f,
+                fontSizeSp = 40f,
+                uppercase = true,
+                flameEnabled = false,
+                letterSpacingEm = InvertedBoldConfig.DEFAULT_LETTER_SPACING_EM,
+                accentColorArgb = 0xFFFFFFFF,
+                textFillStyle = TextFillStyle.SOLID,
+                backdropStyle = TextBackdropStyle.NONE,
+                invertedBold = InvertedBoldConfig(
+                    enabled = true,
+                    invertEnabled = true,
+                    invertIntensity = 1.0f,
+                    horizontalScale = InvertedBoldConfig.DEFAULT_HORIZONTAL_SCALE,
+                    letterSpacingEm = InvertedBoldConfig.DEFAULT_LETTER_SPACING_EM,
+                    sizeScale = 1.0f,
+                    wordsPerGroup = 1
                 )
             )
             SubtitlePreset.CINEMATIC -> SubtitleStyle(

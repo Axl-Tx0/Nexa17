@@ -224,25 +224,58 @@ class VideoExportManager(private val context: Context) {
 
                 val videoEffects = buildList {
                     add(presentation)
-                    val overlays = buildList {
+                    val useInvertedDiff = project.subtitleStyle.isInvertedBoldActive && project.phrases.isNotEmpty()
+                    if (useInvertedDiff) {
                         if (cutoutBlurBitmap != null) {
-                            add(StaticBackdropOverlay(cutoutBlurBitmap))
+                            add(OverlayEffect(listOf(StaticBackdropOverlay(cutoutBlurBitmap))))
                         }
-                        if (project.phrases.isNotEmpty() || showWatermark) {
+                        add(
+                            DifferenceBlendGlEffect(
+                                context = context,
+                                phrases = project.phrases,
+                                style = project.subtitleStyle,
+                                targetWidth = targetWidth,
+                                targetHeight = targetHeight
+                            )
+                        )
+                        if (showWatermark) {
                             add(
-                                LyricBitmapOverlay(
-                                    context = context,
-                                    phrases = project.phrases,
-                                    style = project.subtitleStyle,
-                                    frameWidth = targetWidth,
-                                    frameHeight = targetHeight,
-                                    showWatermark = showWatermark
+                                OverlayEffect(
+                                    listOf(
+                                        LyricBitmapOverlay(
+                                            context = context,
+                                            phrases = emptyList(),
+                                            style = project.subtitleStyle,
+                                            frameWidth = targetWidth,
+                                            frameHeight = targetHeight,
+                                            showWatermark = true,
+                                            watermarkOnly = true
+                                        )
+                                    )
                                 )
                             )
                         }
-                    }
-                    if (overlays.isNotEmpty()) {
-                        add(OverlayEffect(overlays))
+                    } else {
+                        val overlays = buildList {
+                            if (cutoutBlurBitmap != null) {
+                                add(StaticBackdropOverlay(cutoutBlurBitmap))
+                            }
+                            if (project.phrases.isNotEmpty() || showWatermark) {
+                                add(
+                                    LyricBitmapOverlay(
+                                        context = context,
+                                        phrases = project.phrases,
+                                        style = project.subtitleStyle,
+                                        frameWidth = targetWidth,
+                                        frameHeight = targetHeight,
+                                        showWatermark = showWatermark
+                                    )
+                                )
+                            }
+                        }
+                        if (overlays.isNotEmpty()) {
+                            add(OverlayEffect(overlays))
+                        }
                     }
                 }
 
