@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -58,10 +59,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.domain.model.VideoProject
 import com.example.engine.sync.SyncValidator
 import com.example.ui.components.NexaCard
@@ -102,7 +105,8 @@ fun ImportMediaScreen(
     onResetTrimRange: () -> Unit,
     autoSaveEnabled: Boolean = true,
     onManualSave: () -> Unit = {},
-    onContinueToLyrics: () -> Unit
+    onContinueToLyrics: () -> Unit,
+    onGoHome: () -> Unit = {}
 ) {
     // Zero-permission Android Photo Picker for gallery MP4 videos (Play Policy compliant)
     val galleryVideoPicker = rememberLauncherForActivityResult(
@@ -199,6 +203,19 @@ fun ImportMediaScreen(
                                 tint = NexaBrightCyan
                             )
                         }
+                    }
+                    IconButton(
+                        onClick = {
+                            playerController.pause()
+                            onGoHome()
+                        },
+                        modifier = Modifier.testTag("import_go_home_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Home,
+                            contentDescription = stringResource(R.string.cd_go_home),
+                            tint = NexaPureWhite
+                        )
                     }
                 }
             )

@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -34,11 +35,13 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -81,9 +84,11 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SyncScreen
 import com.example.ui.theme.NexaBrightCyan
 import com.example.ui.theme.NexaHairlineBorder
+import com.example.ui.theme.NexaIceGray
 import com.example.ui.theme.NexaPureWhite
 import com.example.ui.theme.NexaSkyAccent
 import com.example.ui.theme.NexaSurfaceDark
+import com.example.ui.theme.NexaSurfaceElevated
 import com.example.ui.theme.NexaVoidBlack
 import com.example.ui.viewmodel.NexaAccountUiState
 import com.example.ui.viewmodel.NexaAppViewModel
@@ -140,8 +145,11 @@ fun Nexa17App(
     val translationStatus by viewModel.translationStatus.collectAsStateWithLifecycle()
     val lyricsSearchState by viewModel.lyricsSearchState.collectAsStateWithLifecycle()
     val adminGithubToken by viewModel.adminGithubToken.collectAsStateWithLifecycle()
+    val customPresets by viewModel.customPresets.collectAsStateWithLifecycle()
+    val hasUnsavedChanges by viewModel.hasUnsavedChanges.collectAsStateWithLifecycle()
     val apkUploadState by viewModel.apkUploadState.collectAsStateWithLifecycle()
     val completedGuideKeys by viewModel.completedGuideAccountKeys.collectAsStateWithLifecycle()
+    var showUnsavedHomeDialog by remember { mutableStateOf(false) }
 
     val guideTargetBounds = remember { mutableStateMapOf<NexaGuideTarget, Rect>() }
     val registerGuideTargetBounds: (NexaGuideTarget, Rect) -> Unit = remember {
@@ -205,6 +213,59 @@ fun Nexa17App(
         navController.navigate(target) {
             launchSingleTop = true
         }
+    }
+
+    fun handleGoHome() {
+        if (!settings.autoSaveEnabled && hasUnsavedChanges) {
+            showUnsavedHomeDialog = true
+        } else {
+            navController.popBackStack(HomeRoute, inclusive = false)
+        }
+    }
+
+    if (showUnsavedHomeDialog) {
+        AlertDialog(
+            onDismissRequest = { showUnsavedHomeDialog = false },
+            containerColor = NexaSurfaceElevated,
+            title = { Text("Cambios sin guardar", color = NexaPureWhite) },
+            text = {
+                Text(
+                    "Tienes el guardado automático desactivado y cambios pendientes en este proyecto. ¿Qué deseas hacer antes de volver a Inicio?",
+                    color = NexaIceGray
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showUnsavedHomeDialog = false
+                        viewModel.saveActiveProjectManually {
+                            navController.popBackStack(HomeRoute, inclusive = false)
+                        }
+                    },
+                    modifier = Modifier.testTag("unsaved_dialog_save_and_exit")
+                ) {
+                    Text("Guardar y salir", color = NexaBrightCyan, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(
+                        onClick = {
+                            showUnsavedHomeDialog = false
+                            viewModel.discardUnsavedChanges {
+                                navController.popBackStack(HomeRoute, inclusive = false)
+                            }
+                        },
+                        modifier = Modifier.testTag("unsaved_dialog_discard")
+                    ) {
+                        Text("Salir sin guardar", color = NexaIceGray)
+                    }
+                    TextButton(onClick = { showUnsavedHomeDialog = false }) {
+                        Text("Cancelar", color = NexaIceGray)
+                    }
+                }
+            }
+        )
     }
 
     fun openLatestProjectAt(targetRoute: Any, emptyHint: String) {
@@ -374,7 +435,8 @@ fun Nexa17App(
                             onResetTrimRange = viewModel::resetTrimRange,
                             autoSaveEnabled = settings.autoSaveEnabled,
                             onManualSave = viewModel::saveActiveProjectManually,
-                            onContinueToLyrics = { navController.navigate(LyricsEditorRoute) }
+                            onContinueToLyrics = { navController.navigate(LyricsEditorRoute) },
+                            onGoHome = ::handleGoHome
                         )
                     }
                 }
@@ -414,7 +476,12 @@ fun Nexa17App(
                             autoSaveEnabled = settings.autoSaveEnabled,
                             onManualSave = viewModel::saveActiveProjectManually,
                             onImportLyricsFile = viewModel::importLyricsFileContent,
-                            onProceedToSync = { navController.navigate(SyncRoute) }
+                            customPresets = customPresets,
+                            onSaveCustomPreset = viewModel::saveCurrentStyleAsCustomPreset,
+                            onApplyCustomPreset = viewModel::applyCustomPreset,
+                            onDeleteCustomPreset = viewModel::deleteCustomPreset,
+                            onProceedToSync = { navController.navigate(SyncRoute) },
+                            onGoHome = ::handleGoHome
                         )
                     }
                 }
@@ -454,7 +521,8 @@ fun Nexa17App(
                             autoSaveEnabled = settings.autoSaveEnabled,
                             onManualSave = viewModel::saveActiveProjectManually,
                             onOpenOfflineDownloads = { navController.navigate(OfflineDownloadsRoute) },
-                            onProceedToPreview = { navController.navigate(PreviewRoute) }
+                            onProceedToPreview = { navController.navigate(PreviewRoute) },
+                            onGoHome = ::handleGoHome
                         )
                     }
                 }
@@ -480,7 +548,8 @@ fun Nexa17App(
                             onRecordRecentStyle = viewModel::recordRecentStyle,
                             autoSaveEnabled = settings.autoSaveEnabled,
                             onManualSave = viewModel::saveActiveProjectManually,
-                            onProceedToExport = { navController.navigate(ExportRoute) }
+                            onProceedToExport = { navController.navigate(ExportRoute) },
+                            onGoHome = ::handleGoHome
                         )
                     }
                 }
@@ -512,7 +581,8 @@ fun Nexa17App(
                                     popUpTo<HomeRoute> { inclusive = false }
                                     launchSingleTop = true
                                 }
-                            }
+                            },
+                            onGoHome = ::handleGoHome
                         )
                     }
                 }

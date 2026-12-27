@@ -683,6 +683,7 @@ fun NexaVideoStage(
                     style = style,
                     demoFallbackText = demoFallbackText,
                     showWatermark = showWatermark,
+                    isPlayingProvider = { videoPlayer.isPlaying },
                     modifier = Modifier.fillMaxSize()
                 )
             } else {

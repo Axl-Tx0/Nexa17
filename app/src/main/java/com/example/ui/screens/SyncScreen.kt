@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Merge
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -70,9 +71,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.repository.OfflineModelRepository
 import com.example.domain.model.DiagnosticSeverity
 import com.example.domain.model.LyricPhrase
@@ -136,7 +139,8 @@ fun SyncScreen(
     autoSaveEnabled: Boolean = true,
     onManualSave: () -> Unit = {},
     onOpenOfflineDownloads: () -> Unit,
-    onProceedToPreview: () -> Unit
+    onProceedToPreview: () -> Unit,
+    onGoHome: () -> Unit = {}
 ) {
     val hasOfflineVad = offlineModels.any {
         it.id == OfflineModelRepository.MODEL_ID_VAD_ACOUSTIC && it.status == OfflineModelStatus.INSTALLED
@@ -331,8 +335,21 @@ fun SyncScreen(
                     }
                     ConnectivityBadge(
                         isOnline = isOnline,
-                        modifier = Modifier.padding(end = 12.dp)
+                        modifier = Modifier.padding(end = 4.dp)
                     )
+                    IconButton(
+                        onClick = {
+                            playerController.pause()
+                            onGoHome()
+                        },
+                        modifier = Modifier.testTag("sync_go_home_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Home,
+                            contentDescription = stringResource(R.string.cd_go_home),
+                            tint = NexaPureWhite
+                        )
+                    }
                 }
             )
         }

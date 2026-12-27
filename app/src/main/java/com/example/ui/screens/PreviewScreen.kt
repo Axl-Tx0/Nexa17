@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Forward5
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay5
@@ -43,9 +44,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.domain.model.AspectRatioFormat
 import com.example.domain.model.SubtitlePreset
 import com.example.domain.model.SubtitleStyle
@@ -84,7 +87,8 @@ fun PreviewScreen(
     onRecordRecentStyle: (String) -> Unit = {},
     autoSaveEnabled: Boolean = true,
     onManualSave: () -> Unit = {},
-    onProceedToExport: () -> Unit
+    onProceedToExport: () -> Unit,
+    onGoHome: () -> Unit = {}
 ) {
     var currentPosMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(project.effectiveDurationMs) }
@@ -154,6 +158,19 @@ fun PreviewScreen(
                             imageVector = Icons.Default.Tune,
                             contentDescription = "Ajustar estilo en vivo",
                             tint = if (showInlineStyleEditor) NexaBrightCyan else NexaPureWhite
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            playerController.pause()
+                            onGoHome()
+                        },
+                        modifier = Modifier.testTag("preview_go_home_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Home,
+                            contentDescription = stringResource(R.string.cd_go_home),
+                            tint = NexaPureWhite
                         )
                     }
                 }

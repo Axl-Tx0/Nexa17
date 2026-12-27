@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.StatFs
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MovieCreation
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -57,10 +59,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.R
 import com.example.domain.model.AspectRatioFormat
 import com.example.domain.model.ExportQuality
 import com.example.domain.model.VideoFitMode
@@ -108,7 +112,8 @@ fun ExportScreen(
     onBuildShareIntent: (String) -> Intent?,
     onExportSubtitles: (String) -> Unit = {},
     onBuildSubtitleShareIntent: (String) -> Intent? = { null },
-    onCreateNewProject: () -> Unit = {}
+    onCreateNewProject: () -> Unit = {},
+    onGoHome: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -165,6 +170,21 @@ fun ExportScreen(
                 onBack = {
                     exportedPreviewPlayer.pause()
                     onBack()
+                },
+                actions = {
+                    IconButton(
+                        onClick = {
+                            exportedPreviewPlayer.pause()
+                            onGoHome()
+                        },
+                        modifier = Modifier.testTag("export_go_home_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Home,
+                            contentDescription = stringResource(R.string.cd_go_home),
+                            tint = NexaPureWhite
+                        )
+                    }
                 }
             )
         }
@@ -399,6 +419,44 @@ fun ExportScreen(
                         !project.audioUri.isNullOrBlank() &&
                         project.videoDurationMs > 0L &&
                         project.effectiveDurationMs > project.videoDurationMs + 250L
+
+                    val freeStorageBytes = remember(project.exportQuality, project.effectiveDurationMs, exportState) {
+                        runCatching {
+                            val dir = context.getExternalFilesDir(null) ?: context.filesDir
+                            StatFs(dir.absolutePath).availableBytes
+                        }.getOrDefault(-1L)
+                    }
+                    val safetyRequiredBytes = if (estBytes > 0L) (estBytes * 2L).coerceAtLeast(150L * 1024L * 1024L) else 0L
+                    val isStorageLow = freeStorageBytes in 0L until safetyRequiredBytes
+
+                    if (isStorageLow) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = NexaWarningAmber.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, NexaWarningAmber.copy(alpha = 0.6f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("export_low_storage_warning")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = NexaWarningAmber
+                                )
+                                Text(
+                                    text = "Poco espacio libre (${formatFileSize(freeStorageBytes)} disp.). Libera espacio antes de exportar o elige 720p HD.",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = NexaWarningAmber
+                                )
+                            }
+                        }
+                    }
 
                     if (project.isTrimmed || willAutoLoopVideo || (project.spanishLyrics.isNotBlank() && project.subtitleStyle.showSpanishSubtitle)) {
                         Spacer(modifier = Modifier.height(10.dp))

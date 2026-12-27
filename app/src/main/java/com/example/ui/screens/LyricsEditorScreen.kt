@@ -28,11 +28,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.LocalFireDepartment
@@ -43,6 +45,7 @@ import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.filled.Waves
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -59,6 +62,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -74,6 +78,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -82,7 +87,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.R
 import com.example.domain.model.AspectRatioFormat
+import com.example.domain.model.CustomSubtitlePreset
 import com.example.domain.model.LyricPhrase
 import com.example.domain.model.NexaTextStyleCatalog
 import com.example.domain.model.SubtitleAnimation
@@ -154,7 +161,12 @@ fun LyricsEditorScreen(
     autoSaveEnabled: Boolean = true,
     onManualSave: () -> Unit = {},
     onImportLyricsFile: (String) -> Unit = onUpdateLyrics,
-    onProceedToSync: () -> Unit
+    customPresets: List<CustomSubtitlePreset> = emptyList(),
+    onSaveCustomPreset: (String) -> Unit = {},
+    onApplyCustomPreset: (CustomSubtitlePreset) -> Unit = {},
+    onDeleteCustomPreset: (String) -> Unit = {},
+    onProceedToSync: () -> Unit,
+    onGoHome: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var showLyricsSearchDialog by remember { mutableStateOf(false) }
@@ -217,6 +229,16 @@ fun LyricsEditorScreen(
                                 tint = NexaBrightCyan
                             )
                         }
+                    }
+                    IconButton(
+                        onClick = onGoHome,
+                        modifier = Modifier.testTag("lyrics_go_home_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Home,
+                            contentDescription = stringResource(R.string.cd_go_home),
+                            tint = NexaPureWhite
+                        )
                     }
                 }
             )
@@ -529,7 +551,11 @@ fun LyricsEditorScreen(
                     phrases = project.phrases,
                     previewSampleLine = previewSampleLine,
                     selectedCinematicPhraseIndex = selectedCinematicPhraseIdx,
-                    onSelectCinematicPhraseIndex = { selectedCinematicPhraseIdx = it }
+                    onSelectCinematicPhraseIndex = { selectedCinematicPhraseIdx = it },
+                    customPresets = customPresets,
+                    onSaveCustomPreset = onSaveCustomPreset,
+                    onApplyCustomPreset = onApplyCustomPreset,
+                    onDeleteCustomPreset = onDeleteCustomPreset
                 )
             }
 
@@ -965,7 +991,11 @@ fun SubtitleStyleEditorCard(
     phrases: List<LyricPhrase> = emptyList(),
     previewSampleLine: String = "En tu mirada encontré la paz",
     selectedCinematicPhraseIndex: Int = 0,
-    onSelectCinematicPhraseIndex: (Int) -> Unit = {}
+    onSelectCinematicPhraseIndex: (Int) -> Unit = {},
+    customPresets: List<CustomSubtitlePreset> = emptyList(),
+    onSaveCustomPreset: (String) -> Unit = {},
+    onApplyCustomPreset: (CustomSubtitlePreset) -> Unit = {},
+    onDeleteCustomPreset: (String) -> Unit = {}
 ) {
     var localCinematicPhraseIdx by remember { mutableIntStateOf(selectedCinematicPhraseIndex) }
     val activeCinematicPhraseIdx = if (phrases.isNotEmpty()) {
@@ -975,6 +1005,59 @@ fun SubtitleStyleEditorCard(
         0
     }
     var showAllFontsDialog by remember { mutableStateOf(false) }
+    var showSavePresetDialog by remember { mutableStateOf(false) }
+    var presetNameDraft by remember { mutableStateOf("") }
+
+    if (showSavePresetDialog) {
+        AlertDialog(
+            onDismissRequest = { showSavePresetDialog = false },
+            containerColor = NexaSurfaceElevated,
+            title = { Text("Guardar preset personalizado", color = NexaPureWhite) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Guarda la tipografía, colores, brillo, animación y posición actuales para reutilizarlos en otros videos.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NexaIceGray
+                    )
+                    OutlinedTextField(
+                        value = presetNameDraft,
+                        onValueChange = { presetNameDraft = it },
+                        singleLine = true,
+                        placeholder = { Text("Ej. Mi estilo viral", color = NexaIceGray.copy(alpha = 0.6f)) },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = NexaBrightCyan,
+                            unfocusedBorderColor = NexaSurfaceBorder,
+                            focusedTextColor = NexaPureWhite,
+                            unfocusedTextColor = NexaPureWhite
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("custom_preset_name_input")
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = presetNameDraft.trim().isNotBlank(),
+                    onClick = {
+                        onSaveCustomPreset(presetNameDraft.trim())
+                        presetNameDraft = ""
+                        showSavePresetDialog = false
+                    },
+                    modifier = Modifier.testTag("confirm_save_custom_preset_button")
+                ) {
+                    Text("Guardar", color = NexaBrightCyan, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSavePresetDialog = false }) {
+                    Text("Cancelar", color = NexaIceGray)
+                }
+            }
+        )
+    }
 
     NexaCard {
         SectionHeader(
@@ -1040,6 +1123,76 @@ fun SubtitleStyleEditorCard(
                     modifier = Modifier.testTag("style_preset_${preset.name}")
                 )
             }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // User-saved custom presets ("Mis presets")
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = "Mis presets (${customPresets.size})",
+                style = MaterialTheme.typography.labelLarge,
+                color = NexaPureWhite
+            )
+            TextButton(
+                onClick = {
+                    presetNameDraft = ""
+                    showSavePresetDialog = true
+                },
+                modifier = Modifier.testTag("save_custom_preset_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.BookmarkAdd,
+                    contentDescription = null,
+                    tint = NexaBrightCyan,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.size(6.dp))
+                Text("Guardar actual", color = NexaBrightCyan, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        if (customPresets.isNotEmpty()) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(customPresets, key = { it.id }) { saved ->
+                    FilterChip(
+                        selected = false,
+                        onClick = { onApplyCustomPreset(saved) },
+                        label = { Text(saved.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        trailingIcon = {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .size(28.dp)
+                                    .clickable { onDeleteCustomPreset(saved.id) }
+                                    .testTag("delete_custom_preset_${saved.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Eliminar preset ${saved.name}",
+                                    tint = NexaIceGray,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = NexaSurfaceElevated,
+                            labelColor = NexaPureWhite
+                        ),
+                        modifier = Modifier.testTag("custom_preset_chip_${saved.id}")
+                    )
+                }
+            }
+        } else {
+            Text(
+                text = "Guarda tu configuración exacta para reutilizarla en otros videos.",
+                style = MaterialTheme.typography.bodySmall,
+                color = NexaIceGray
+            )
         }
 
         Spacer(modifier = Modifier.height(12.dp))

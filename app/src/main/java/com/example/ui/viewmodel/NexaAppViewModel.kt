@@ -24,6 +24,7 @@ import com.example.data.repository.ProjectCloudRepository
 import com.example.data.repository.ProjectRepository
 import com.example.domain.model.AppSettings
 import com.example.domain.model.AspectRatioFormat
+import com.example.domain.model.CustomSubtitlePreset
 import com.example.domain.model.ExportQuality
 import com.example.domain.model.LyricPhrase
 import com.example.domain.model.OfflineModelPack
@@ -174,6 +175,12 @@ class NexaAppViewModel(
     val adminGithubToken: StateFlow<String> = settingsDataStore.adminGithubTokenFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "")
 
+    val customPresets: StateFlow<List<CustomSubtitlePreset>> = settingsDataStore.customPresetsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val _hasUnsavedChanges = MutableStateFlow(false)
+    val hasUnsavedChanges: StateFlow<Boolean> = _hasUnsavedChanges.asStateFlow()
+
     val completedGuideAccountKeys: StateFlow<Set<String>?> = settingsDataStore.completedGuideAccountKeysFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
@@ -190,6 +197,9 @@ class NexaAppViewModel(
     init {
         refreshCacheSize()
         initializeUserWorkspace()
+        viewModelScope.launch {
+            runCatching { settingsDataStore.migratePlaintextAdminTokenIfNeeded() }
+        }
     }
 
     private fun initializeUserWorkspace() {
@@ -442,6 +452,7 @@ class NexaAppViewModel(
             )
             val saved = projectRepository.saveProject(created)
             _activeProject.value = saved
+            _hasUnsavedChanges.value = false
             refreshWaveformForProject(saved)
             scheduleCloudBackup(saved)
             clearSyncUndoHistory()
@@ -456,6 +467,7 @@ class NexaAppViewModel(
             val loaded = projectRepository.getProject(projectId)
             if (loaded != null) {
                 _activeProject.value = loaded
+                _hasUnsavedChanges.value = false
                 refreshWaveformForProject(loaded)
                 clearSyncUndoHistory()
                 _syncState.value = SyncUiState.Idle
@@ -519,17 +531,67 @@ class NexaAppViewModel(
         }
     }
 
-    fun saveActiveProjectManually() {
+    fun saveActiveProjectManually(onSaved: () -> Unit = {}) {
         val current = _activeProject.value ?: return
         viewModelScope.launch {
             val saved = projectRepository.saveProject(current)
             _activeProject.value = saved
+            _hasUnsavedChanges.value = false
             if (ownerUid.isNotBlank() && networkMonitor.isCurrentlyOnline()) {
                 projectCloudRepository.upsertProjectBackup(ownerUid, saved).onSuccess {
                     _cloudBackedProjectIds.value = _cloudBackedProjectIds.value + saved.id
                 }
             }
             showMessage("Proyecto guardado correctamente.")
+            onSaved()
+        }
+    }
+
+    fun discardUnsavedChanges(onDone: () -> Unit = {}) {
+        val projectId = _activeProject.value?.id
+        _hasUnsavedChanges.value = false
+        if (projectId == null) {
+            onDone()
+            return
+        }
+        viewModelScope.launch {
+            val restored = projectRepository.getProject(projectId)
+            if (restored != null) {
+                _activeProject.value = restored
+            }
+            onDone()
+        }
+    }
+
+    fun saveCurrentStyleAsCustomPreset(name: String) {
+        val current = _activeProject.value ?: return
+        val cleanName = name.trim()
+        if (cleanName.isBlank()) {
+            showMessage("Escribe un nombre para tu preset.")
+            return
+        }
+        viewModelScope.launch {
+            val preset = CustomSubtitlePreset(
+                id = "custom_${java.util.UUID.randomUUID().toString().take(8)}",
+                name = cleanName.take(30),
+                style = current.subtitleStyle
+            )
+            settingsDataStore.saveCustomPreset(preset)
+            showMessage("Preset \"${preset.name}\" guardado.")
+        }
+    }
+
+    fun applyCustomPreset(preset: CustomSubtitlePreset) {
+        mutateActiveProject { project ->
+            project.copy(subtitleStyle = preset.style)
+        }
+        showMessage("Preset \"${preset.name}\" aplicado.")
+    }
+
+    fun deleteCustomPreset(presetId: String) {
+        viewModelScope.launch {
+            settingsDataStore.deleteCustomPreset(presetId)
+            showMessage("Preset eliminado.")
         }
     }
 
@@ -2654,10 +2716,13 @@ class NexaAppViewModel(
         )
         _activeProject.value = updated
         if (settings.value.autoSaveEnabled) {
+            _hasUnsavedChanges.value = false
             viewModelScope.launch {
                 val saved = projectRepository.saveProject(updated)
                 scheduleCloudBackup(saved)
             }
+        } else {
+            _hasUnsavedChanges.value = true
         }
     }
 

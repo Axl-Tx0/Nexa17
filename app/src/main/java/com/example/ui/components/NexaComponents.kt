@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -310,14 +311,15 @@ fun WorkflowStepStrip(
         1 to "Media",
         2 to "Letra",
         3 to "Sync",
-        4 to "Preview",
+        4 to "Vista",
         5 to "Export"
     )
     Row(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(vertical = 4.dp)
     ) {
         steps.forEach { (index, label) ->
             val active = index == currentStep
@@ -332,25 +334,36 @@ fun WorkflowStepStrip(
                 completed -> NexaElectricBlue.copy(alpha = 0.6f)
                 else -> NexaSurfaceBorder
             }
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = bg,
-                border = BorderStroke(1.dp, border),
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .weight(1f)
-                    .height(36.dp)
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .clickable { onStepClick(index) }
                     .testTag("workflow_step_$index")
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(
-                        text = "$index.$label",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (active || completed) NexaPureWhite else NexaIceGray,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1
-                    )
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = bg,
+                    border = BorderStroke(1.dp, border),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(38.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 2.dp)
+                    ) {
+                        Text(
+                            text = "$index.$label",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (active || completed) NexaPureWhite else NexaIceGray,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }

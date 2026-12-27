@@ -9,13 +9,17 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.core.AppUpdateChecker
 import com.example.core.AppUpdateState
+import com.example.core.SecureTokenCipher
 import com.example.domain.model.AppSettings
 import com.example.domain.model.AspectRatioFormat
+import com.example.domain.model.CustomSubtitlePreset
 import com.example.domain.model.ExportQuality
 import com.example.domain.model.SyncPreference
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.io.IOException
 
 private val Context.nexaSettingsDataStore by preferencesDataStore(name = "nexa17_settings")
@@ -39,6 +43,12 @@ class SettingsDataStore(private val context: Context) {
         val CACHED_REQ_URL = stringPreferencesKey("cached_req_update_url")
         val ADMIN_GITHUB_TOKEN = stringPreferencesKey("admin_github_pat_local")
         val COMPLETED_GUIDE_ACCOUNT_KEYS = stringPreferencesKey("completed_guide_account_keys")
+        val CUSTOM_PRESETS_JSON = stringPreferencesKey("custom_subtitle_presets_json")
+    }
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
     }
 
     private fun decodeIdList(raw: String?): List<String> =
@@ -177,7 +187,9 @@ class SettingsDataStore(private val context: Context) {
                 throw exception
             }
         }
-        .map { prefs -> prefs[Keys.ADMIN_GITHUB_TOKEN].orEmpty() }
+        .map { prefs ->
+            SecureTokenCipher.decrypt(prefs[Keys.ADMIN_GITHUB_TOKEN].orEmpty())
+        }
 
     suspend fun saveAdminGithubToken(token: String) {
         context.nexaSettingsDataStore.edit { prefs ->
@@ -185,8 +197,51 @@ class SettingsDataStore(private val context: Context) {
             if (trimmed.isBlank()) {
                 prefs.remove(Keys.ADMIN_GITHUB_TOKEN)
             } else {
-                prefs[Keys.ADMIN_GITHUB_TOKEN] = trimmed
+                prefs[Keys.ADMIN_GITHUB_TOKEN] = SecureTokenCipher.encrypt(trimmed)
             }
+        }
+    }
+
+    suspend fun migratePlaintextAdminTokenIfNeeded() {
+        context.nexaSettingsDataStore.edit { prefs ->
+            val raw = prefs[Keys.ADMIN_GITHUB_TOKEN].orEmpty().trim()
+            if (raw.isNotEmpty() && !SecureTokenCipher.isEncrypted(raw)) {
+                prefs[Keys.ADMIN_GITHUB_TOKEN] = SecureTokenCipher.encrypt(raw)
+            }
+        }
+    }
+
+    val customPresetsFlow: Flow<List<CustomSubtitlePreset>> = context.nexaSettingsDataStore.data
+        .catch { exception ->
+            if (exception is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }
+        .map { prefs -> decodeCustomPresets(prefs[Keys.CUSTOM_PRESETS_JSON]) }
+
+    private fun decodeCustomPresets(raw: String?): List<CustomSubtitlePreset> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            json.decodeFromString<List<CustomSubtitlePreset>>(raw)
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun saveCustomPreset(preset: CustomSubtitlePreset) {
+        context.nexaSettingsDataStore.edit { prefs ->
+            val existing = decodeCustomPresets(prefs[Keys.CUSTOM_PRESETS_JSON])
+                .filterNot { it.id == preset.id || it.name.equals(preset.name, ignoreCase = true) }
+            val updated = (listOf(preset) + existing).take(30)
+            prefs[Keys.CUSTOM_PRESETS_JSON] = json.encodeToString(updated)
+        }
+    }
+
+    suspend fun deleteCustomPreset(presetId: String) {
+        context.nexaSettingsDataStore.edit { prefs ->
+            val updated = decodeCustomPresets(prefs[Keys.CUSTOM_PRESETS_JSON])
+                .filterNot { it.id == presetId }
+            prefs[Keys.CUSTOM_PRESETS_JSON] = json.encodeToString(updated)
         }
     }
 

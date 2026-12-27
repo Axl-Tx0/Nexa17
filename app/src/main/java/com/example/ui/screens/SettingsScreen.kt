@@ -496,7 +496,7 @@ fun SettingsScreen(
                                 color = NexaPureWhite
                             )
                             Text(
-                                text = "Guarda cada cambio al instante en Room local",
+                                text = "Guarda cada cambio al instante en este dispositivo",
                                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
                                 color = NexaIceGray,
                                 maxLines = 1,

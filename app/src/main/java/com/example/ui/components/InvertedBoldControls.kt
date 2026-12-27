@@ -609,6 +609,7 @@ fun InvertedBoldVideoPreviewOverlay(
     style: SubtitleStyle,
     demoFallbackText: String?,
     showWatermark: Boolean,
+    isPlayingProvider: () -> Boolean = { true },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -654,14 +655,24 @@ fun InvertedBoldVideoPreviewOverlay(
         }
     }
 
-    // Keep live video frame inversion updating every display frame (even on fast cuts!)
+    // Keep live video frame inversion updating while playing (skip hot loop when paused to save battery/heat)
     var frameTick by remember { mutableLongStateOf(0L) }
     LaunchedEffect(hasVideo, style.isInvertedBoldActive) {
         if (hasVideo && style.isInvertedBoldActive) {
             var lastTick = 0L
+            var capturedWhilePaused = false
             while (true) {
                 val now = withFrameMillis { it }
-                if (now - lastTick >= 28L) {
+                val playing = isPlayingProvider()
+                if (playing) {
+                    capturedWhilePaused = false
+                    if (now - lastTick >= 36L) {
+                        lastTick = now
+                        frameTick = now
+                    }
+                } else if (!capturedWhilePaused && now - lastTick >= 120L) {
+                    // Refresh one settled frame after pausing or seeking, then stay idle
+                    capturedWhilePaused = true
                     lastTick = now
                     frameTick = now
                 }
@@ -703,10 +714,11 @@ fun InvertedBoldVideoPreviewOverlay(
         frameTick
 
         if (!activeChunk.isNullOrBlank()) {
-            val maxDim = 440f
+            // 340px sampling gives crisp Difference inversion with ~40% fewer pixels than 440px
+            val maxDim = 340f
             val scale = (maxDim / maxOf(size.width, size.height).coerceAtLeast(1f)).coerceAtMost(1f)
-            val w = (size.width * scale).roundToInt().coerceIn(2, 440)
-            val h = (size.height * scale).roundToInt().coerceIn(2, 440)
+            val w = (size.width * scale).roundToInt().coerceIn(2, 340)
+            val h = (size.height * scale).roundToInt().coerceIn(2, 340)
 
             val captured = if (hasVideo && videoTextureView != null && videoTextureView.isAvailable) {
                 bufferHolder.captureTextureFrameAligned(
@@ -736,8 +748,8 @@ fun InvertedBoldVideoPreviewOverlay(
                     intensity = effectiveIntensity
                 )
                 drawIntoCanvas { canvas ->
-                    val dst = Rect(0, 0, size.width.roundToInt(), size.height.roundToInt())
-                    canvas.nativeCanvas.drawBitmap(outBmp, null, dst, null)
+                    bufferHolder.drawRect.set(0, 0, size.width.roundToInt(), size.height.roundToInt())
+                    canvas.nativeCanvas.drawBitmap(outBmp, null, bufferHolder.drawRect, null)
                 }
             } else {
                 // Fallback when no video/image frame is ready yet: draw crisp white ultra-wide text
@@ -784,6 +796,9 @@ private class DifferenceCompositeBuffer {
     private var outPixels: IntArray = IntArray(0)
     private val playerLoc = IntArray(2)
     private val tvLoc = IntArray(2)
+    val drawRect = Rect()
+    private val workRect = Rect()
+    private val workRectF = RectF()
 
     private fun ensureSize(w: Int, h: Int) {
         val current = bgBitmap
@@ -833,11 +848,11 @@ private class DifferenceCompositeBuffer {
             textureView.getLocationInWindow(tvLoc)
             val left = (tvLoc[0] - playerLoc[0]) * scaleX
             val top = (tvLoc[1] - playerLoc[1]) * scaleY
-            val dst = RectF(left, top, left + scaledTvW, top + scaledTvH)
-            c.drawBitmap(captured, null, dst, bitmapPaint)
+            workRectF.set(left, top, left + scaledTvW, top + scaledTvH)
+            c.drawBitmap(captured, null, workRectF, bitmapPaint)
         } else {
-            val dst = Rect(0, 0, bgW, bgH)
-            c.drawBitmap(captured, null, dst, bitmapPaint)
+            workRect.set(0, 0, bgW, bgH)
+            c.drawBitmap(captured, null, workRect, bitmapPaint)
         }
         return true
     }
@@ -852,7 +867,8 @@ private class DifferenceCompositeBuffer {
         val dh = source.height * scale
         val left = (w - dw) / 2f
         val top = (h - dh) / 2f
-        c.drawBitmap(source, null, RectF(left, top, left + dw, top + dh), bitmapPaint)
+        workRectF.set(left, top, left + dw, top + dh)
+        c.drawBitmap(source, null, workRectF, bitmapPaint)
         return true
     }
 

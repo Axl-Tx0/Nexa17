@@ -824,3 +824,12 @@ data class AppSettings(
     val recentStyleIds: List<String> = emptyList(),
     val githubRepoSlug: String = ""
 )
+
+@Serializable
+data class CustomSubtitlePreset(
+    val id: String,
+    val name: String,
+    val style: SubtitleStyle,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
