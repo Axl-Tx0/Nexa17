@@ -6,32 +6,46 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Contrast
-import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DragIndicator
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Home
@@ -39,16 +53,21 @@ import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.MovieFilter
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material.icons.filled.Waves
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -62,6 +81,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -76,12 +96,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -102,32 +125,35 @@ import com.example.domain.model.TextFillStyle
 import com.example.domain.model.VideoFitMode
 import com.example.domain.model.VideoProject
 import com.example.domain.model.WordTiming
+import com.example.engine.sync.OnlineLyricCandidate
+import com.example.engine.sync.OnlineLyricsFinder
 import com.example.ui.components.CinematicLyricsControlPanel
 import com.example.ui.components.FlameTextProControlPanel
+import com.example.ui.components.FullscreenVideoPreviewDialog
 import com.example.ui.components.InvertedBoldAnimatedThumbnail
 import com.example.ui.components.InvertedBoldControlPanel
 import com.example.ui.components.InvertedBoldLiveDemoCanvas
 import com.example.ui.components.LyricOverlayCanvas
 import com.example.ui.components.NexaCard
 import com.example.ui.components.NexaColorSelectorRow
-import com.example.ui.components.NexaPrimaryButton
 import com.example.ui.components.NexaSecondaryButton
+import com.example.ui.components.NexaStudioCtaButton
 import com.example.ui.components.NexaTopBar
+import com.example.ui.components.NexaVideoStage
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.TextStyleCatalogBrowser
 import com.example.ui.components.WorkflowStepStrip
+import com.example.ui.components.rememberNexaDualPlayer
 import com.example.ui.theme.NexaBrightCyan
+import com.example.ui.theme.NexaDeepBlack
 import com.example.ui.theme.NexaElectricBlue
+import com.example.ui.theme.NexaHairlineBorder
 import com.example.ui.theme.NexaIceGray
 import com.example.ui.theme.NexaPureWhite
 import com.example.ui.theme.NexaSurfaceBorder
+import com.example.ui.theme.NexaSurfaceDark
 import com.example.ui.theme.NexaSurfaceElevated
 import com.example.ui.theme.NexaVoidBlack
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.ImeAction
-import com.example.engine.sync.OnlineLyricCandidate
-import com.example.engine.sync.OnlineLyricsFinder
 import com.example.ui.viewmodel.LyricsSearchUiState
 import kotlinx.coroutines.delay
 
@@ -140,6 +166,8 @@ fun LyricsEditorScreen(
     translationStatusMessage: String? = null,
     transcriptionStatusMessage: String? = null,
     lyricsSearchState: LyricsSearchUiState = LyricsSearchUiState.Idle,
+    waveformPeaks: List<Float> = emptyList(),
+    showWatermark: Boolean = false,
     onBack: () -> Unit,
     onStepNavigate: (Int) -> Unit,
     onUpdateLyrics: (String) -> Unit,
@@ -170,6 +198,13 @@ fun LyricsEditorScreen(
 ) {
     val context = LocalContext.current
     var showLyricsSearchDialog by remember { mutableStateOf(false) }
+    var activeSheet by remember { mutableStateOf(LyricsToolSheet.NONE) }
+    var showAllFontsDialog by remember { mutableStateOf(false) }
+    var showFullscreen by remember { mutableStateOf(false) }
+    var editingVerseIndex by remember { mutableStateOf<Int?>(null) }
+    var isAddingNewVerse by remember { mutableStateOf(false) }
+    var selectedVerseIndex by remember { mutableIntStateOf(0) }
+
     val txtImportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -197,379 +232,846 @@ fun LyricsEditorScreen(
         }
     }
 
-    val lineCount = project.rawLyrics.lines().count { it.isNotBlank() }
-    val spanishLineCount = project.spanishLyrics.lines().count { it.isNotBlank() }
-    val wordCount = project.rawLyrics.split(Regex("\\s+")).count { it.isNotBlank() }
-    val previewSampleLine = project.rawLyrics.lines().firstOrNull { it.isNotBlank() }
+    val verseLines = remember(project.rawLyrics) {
+        project.rawLyrics.lines().filter { it.isNotBlank() }
+    }
+    val spanishLines = remember(project.spanishLyrics) {
+        project.spanishLyrics.lines().filter { it.isNotBlank() }
+    }
+    val clampedSelectedIdx = if (verseLines.isNotEmpty()) {
+        selectedVerseIndex.coerceIn(0, verseLines.lastIndex)
+    } else {
+        0
+    }
+
+    val hasAnyMedia = project.effectiveAudioUri != null
+    var currentPosMs by remember { mutableLongStateOf(0L) }
+    var durationMs by remember(project.videoUri, project.audioUri, project.useOriginalAudio) {
+        mutableLongStateOf(project.effectiveDurationMs.coerceAtLeast(project.rawDurationMs))
+    }
+    var isPlaying by remember { mutableStateOf(false) }
+
+    val playerController = rememberNexaDualPlayer(
+        videoUri = project.videoUri,
+        audioUri = project.audioUri,
+        useOriginalAudio = project.useOriginalAudio,
+        audioVolume = project.audioVolumePercent,
+        audioFadeInMs = project.audioFadeInMs,
+        audioFadeOutMs = project.audioFadeOutMs,
+        onPositionUpdate = { pos, dur, playing ->
+            currentPosMs = pos
+            if (dur > 0L) durationMs = dur
+            isPlaying = playing
+        }
+    )
+
+    val safeDurationMs = durationMs.coerceAtLeast(project.rawDurationMs).coerceAtLeast(1L)
+    val previewSampleLine = verseLines.getOrNull(clampedSelectedIdx)
         ?: when {
             project.subtitleStyle.isInvertedBoldActive -> "WHEN I HAD YOU BAD"
             project.subtitleStyle.isCinematicLyricsActive -> "En tu mirada encontré la paz"
             project.subtitleStyle.isFlameProActive -> "CAN YOU BAIL ME OUT"
-            else -> "NEXA17 sincroniza tu voz cantada"
+            else -> "Todo vuelve a brillar"
         }
-    val previewSampleSpanish = project.spanishLyrics.lines().firstOrNull { it.isNotBlank() }
-    var selectedCinematicPhraseIdx by remember { mutableIntStateOf(0) }
+    val previewSampleSpanish = spanishLines.getOrNull(clampedSelectedIdx)
+
+    // Keep live animated demo clock alive when no media is imported or paused without synced phrase
+    var demoClockMs by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(hasAnyMedia, isPlaying) {
+        while (!hasAnyMedia || !isPlaying) {
+            demoClockMs += 40L
+            delay(40L)
+        }
+    }
+
+    val livePreviewPhrases = remember(
+        project.phrases,
+        hasAnyMedia,
+        previewSampleLine,
+        previewSampleSpanish,
+        clampedSelectedIdx
+    ) {
+        if (hasAnyMedia && project.phrases.isNotEmpty()) {
+            project.phrases
+        } else {
+            val tokens = previewSampleLine.split(Regex("\\s+")).filter { it.isNotBlank() }
+            val span = 3200L
+            val words = tokens.mapIndexed { idx, w ->
+                WordTiming(
+                    text = w,
+                    startMs = (span * idx) / tokens.size.coerceAtLeast(1),
+                    endMs = (span * (idx + 1)) / tokens.size.coerceAtLeast(1)
+                )
+            }
+            listOf(
+                LyricPhrase(
+                    id = "editor_demo_$clampedSelectedIdx",
+                    text = previewSampleLine,
+                    translationText = previewSampleSpanish,
+                    startMs = 0L,
+                    endMs = 3600L,
+                    words = words
+                )
+            )
+        }
+    }
 
     Scaffold(
         containerColor = NexaVoidBlack,
         topBar = {
-            NexaTopBar(
-                title = "Editor de letras y estilo",
-                subtitle = "$lineCount frases · $wordCount palabras",
-                onBack = onBack,
-                actions = {
-                    if (!autoSaveEnabled) {
+            Column(modifier = Modifier.fillMaxWidth().background(NexaVoidBlack)) {
+                NexaTopBar(
+                    title = "Editor de letras",
+                    showBrandWordmark = true,
+                    onBack = {
+                        playerController.pause()
+                        onBack()
+                    },
+                    actions = {
+                        if (!autoSaveEnabled) {
+                            IconButton(
+                                onClick = onManualSave,
+                                modifier = Modifier.testTag("lyrics_manual_save_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Save,
+                                    contentDescription = "Guardar proyecto",
+                                    tint = NexaBrightCyan
+                                )
+                            }
+                        }
                         IconButton(
-                            onClick = onManualSave,
-                            modifier = Modifier.testTag("lyrics_manual_save_button")
+                            onClick = {
+                                playerController.pause()
+                                onGoHome()
+                            },
+                            modifier = Modifier.testTag("lyrics_go_home_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Save,
-                                contentDescription = "Guardar proyecto",
-                                tint = NexaBrightCyan
+                                imageVector = Icons.Default.Home,
+                                contentDescription = stringResource(R.string.cd_go_home),
+                                tint = NexaPureWhite
                             )
                         }
                     }
-                    IconButton(
-                        onClick = onGoHome,
-                        modifier = Modifier.testTag("lyrics_go_home_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Home,
-                            contentDescription = stringResource(R.string.cd_go_home),
-                            tint = NexaPureWhite
-                        )
+                )
+                WorkflowStepStrip(
+                    currentStep = 2,
+                    onStepClick = {
+                        playerController.pause()
+                        onStepNavigate(it)
                     }
-                }
-            )
+                )
+            }
         }
     ) { innerPadding ->
-        LazyColumn(
-            contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = innerPadding.calculateTopPadding() + 4.dp,
-                bottom = innerPadding.calculateBottomPadding() + 28.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(NexaVoidBlack)
+                .padding(top = innerPadding.calculateTopPadding())
                 .testTag("lyrics_editor_screen")
         ) {
-            item {
-                WorkflowStepStrip(currentStep = 2, onStepClick = onStepNavigate)
-            }
+            // Top preview + 4-icon action bar
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(Color(0xFF060B16), Color(0xFF0F203D), Color(0xFF05080F))
+                            )
+                        )
+                        .testTag("lyrics_live_preview_box")
+                ) {
+                    if (hasAnyMedia) {
+                        val effectivePreviewMs = if (project.phrases.isNotEmpty() && isPlaying) {
+                            (currentPosMs - project.trimStartMs).coerceAtLeast(0L)
+                        } else if (project.phrases.isNotEmpty()) {
+                            project.phrases.getOrNull(clampedSelectedIdx)?.let { p ->
+                                p.startMs + ((p.endMs - p.startMs) / 2L).coerceAtLeast(100L)
+                            } ?: (currentPosMs - project.trimStartMs).coerceAtLeast(0L)
+                        } else {
+                            demoClockMs % 3600L
+                        }
+                        NexaVideoStage(
+                            videoPlayer = playerController.videoPlayer,
+                            hasVideo = project.videoUri != null,
+                            aspectRatio = project.aspectRatio,
+                            currentTimeMs = effectivePreviewMs,
+                            phrases = livePreviewPhrases,
+                            style = project.subtitleStyle,
+                            showLyrics = true,
+                            backgroundImageUri = project.backgroundImageUri,
+                            fitMode = project.videoFitMode,
+                            sourceVideoUri = project.videoUri,
+                            showWatermark = showWatermark,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else if (project.subtitleStyle.isInvertedBoldActive) {
+                        InvertedBoldLiveDemoCanvas(
+                            currentTimeMs = demoClockMs % 3600L,
+                            effectTimeMs = demoClockMs,
+                            phrases = livePreviewPhrases,
+                            demoFallbackText = previewSampleLine,
+                            style = project.subtitleStyle,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        LyricOverlayCanvas(
+                            currentTimeMs = demoClockMs % 3600L,
+                            phrases = livePreviewPhrases,
+                            style = project.subtitleStyle,
+                            demoFallbackText = previewSampleLine,
+                            demoFallbackSpanish = previewSampleSpanish,
+                            effectTimeMs = demoClockMs,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
 
-            if (project.hasLyricsSyncMismatch) {
-                item {
+                    // Bottom transport scrim over preview
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                            .align(Alignment.BottomCenter)
+                            .background(
+                                Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC05070B)))
+                            )
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 4.dp)
+                    ) {
+                        IconButton(
+                            onClick = {
+                                if (hasAnyMedia) playerController.togglePlayPause()
+                            },
+                            enabled = hasAnyMedia,
+                            modifier = Modifier.testTag("lyrics_preview_play_button")
+                        ) {
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = if (isPlaying) "Pausar" else "Reproducir",
+                                tint = if (hasAnyMedia) NexaPureWhite else NexaIceGray.copy(alpha = 0.45f),
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                        Slider(
+                            value = if (hasAnyMedia) (currentPosMs.toFloat() / safeDurationMs.toFloat()).coerceIn(0f, 1f) else 0f,
+                            onValueChange = { frac ->
+                                if (hasAnyMedia) {
+                                    playerController.seekTo((frac * safeDurationMs).toLong())
+                                }
+                            },
+                            enabled = hasAnyMedia,
+                            colors = SliderDefaults.colors(
+                                thumbColor = NexaPureWhite,
+                                activeTrackColor = NexaBrightCyan,
+                                inactiveTrackColor = Color(0x66475569),
+                                disabledThumbColor = NexaIceGray.copy(alpha = 0.35f),
+                                disabledActiveTrackColor = NexaIceGray.copy(alpha = 0.25f)
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = { showFullscreen = true },
+                            enabled = hasAnyMedia,
+                            modifier = Modifier.testTag("lyrics_fullscreen_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Fullscreen,
+                                contentDescription = "Pantalla completa",
+                                tint = if (hasAnyMedia) NexaPureWhite else NexaIceGray.copy(alpha = 0.45f),
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                }
+
+                // 4-icon quick action row matching Image 2
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    QuickLyricsAction(
+                        icon = Icons.Default.UploadFile,
+                        label = "Importar",
+                        onClick = { activeSheet = LyricsToolSheet.IMPORT },
+                        testTag = "lyrics_quick_import_button",
+                        modifier = Modifier.weight(1f)
+                    )
+                    QuickLyricsAction(
+                        icon = Icons.Default.Search,
+                        label = "Buscar",
+                        enabled = isOnline && !isTranscribingAudio,
+                        onClick = { showLyricsSearchDialog = true },
+                        testTag = "search_online_lyrics_button",
+                        modifier = Modifier.weight(1f)
+                    )
+                    QuickLyricsAction(
+                        icon = Icons.Default.GraphicEq,
+                        label = if (isTranscribingAudio) "Leyendo..." else "Transcribir",
+                        isBusy = isTranscribingAudio,
+                        enabled = project.effectiveAudioUri != null && isOnline && !isTranscribingAudio,
+                        onClick = onTranscribeAudio,
+                        testTag = "transcribe_audio_ai_button",
+                        modifier = Modifier.weight(1f)
+                    )
+                    QuickLyricsAction(
+                        icon = Icons.Default.Translate,
+                        label = if (isTranslating) "Traduciendo" else "Traducir",
+                        isBusy = isTranslating,
+                        onClick = { activeSheet = LyricsToolSheet.TRANSLATE },
+                        testTag = "lyrics_quick_translate_button",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                if (!transcriptionStatusMessage.isNullOrBlank() && isTranscribingAudio) {
+                    Text(
+                        text = transcriptionStatusMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NexaBrightCyan,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (project.hasLyricsSyncMismatch) {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = Color(0xFFF59E0B).copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.55f)),
+                        border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.5f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("lyrics_desync_warning_banner")
                     ) {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(14.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(Icons.Default.WarningAmber, contentDescription = null, tint = Color(0xFFFBBF24))
-                                Text(
-                                    text = "Editaste la letra después de sincronizar",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = NexaPureWhite,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Default.WarningAmber,
+                                contentDescription = null,
+                                tint = Color(0xFFFBBF24),
+                                modifier = Modifier.size(18.dp)
+                            )
                             Text(
                                 text = if (project.canUpdateSyncedTextsKeepingTiming) {
-                                    "Coinciden las ${project.phrases.size} líneas: actualiza el texto conservando exactamente tus tiempos actuales."
+                                    "Letra editada: conserva tiempos o resincroniza."
                                 } else {
-                                    "Cambiaste el número de frases respecto a la sincronización guardada (${project.phrases.size} frases). Ve a Sincronizar para alinear los tiempos nuevos."
+                                    "Cambió la cantidad de frases. Resincronizá."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = NexaPureWhite.copy(alpha = 0.9f)
+                                color = NexaPureWhite,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 2
                             )
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                if (project.canUpdateSyncedTextsKeepingTiming) {
-                                    NexaSecondaryButton(
-                                        text = "Actualizar conservando tiempos",
-                                        icon = Icons.Default.AutoAwesome,
-                                        onClick = onApplyEditedLyricsKeepingTiming,
-                                        testTagName = "lyrics_keep_timing_update_button",
-                                        modifier = Modifier.weight(1f)
-                                    )
+                            if (project.canUpdateSyncedTextsKeepingTiming) {
+                                TextButton(
+                                    onClick = onApplyEditedLyricsKeepingTiming,
+                                    modifier = Modifier.testTag("lyrics_keep_timing_update_button")
+                                ) {
+                                    Text("Conservar", color = Color(0xFFFBBF24), fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                 }
-                                NexaSecondaryButton(
-                                    text = "Ir a Sincronizar",
-                                    icon = Icons.Default.GraphicEq,
-                                    onClick = onProceedToSync,
-                                    testTagName = "lyrics_desync_go_sync_button",
-                                    modifier = Modifier.weight(1f)
+                            }
+                        }
+                    }
+                }
+
+                // Versos header + circular cyan + button
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Versos",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = NexaPureWhite
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        text = "${verseLines.size} frases",
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                        color = NexaIceGray,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(NexaBrightCyan)
+                            .clickable {
+                                isAddingNewVerse = true
+                                editingVerseIndex = verseLines.size
+                            }
+                            .testTag("add_verse_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "Agregar verso",
+                            tint = NexaVoidBlack,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+
+            // Verses scrollable list filling flexible middle space
+            LazyColumn(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                if (verseLines.isEmpty()) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = NexaSurfaceDark,
+                            border = BorderStroke(1.dp, NexaHairlineBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { activeSheet = LyricsToolSheet.IMPORT }
+                                .padding(vertical = 4.dp)
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(18.dp)
+                            ) {
+                                Text(
+                                    text = "Todavía no hay versos",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = NexaPureWhite
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Tocá Importar, Buscar, Transcribir o el botón + para agregar tu letra.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = NexaIceGray
                                 )
                             }
                         }
                     }
+                } else {
+                    itemsIndexed(verseLines) { idx, line ->
+                        val isSelected = idx == clampedSelectedIdx
+                        val spanText = spanishLines.getOrNull(idx)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isSelected) Color(0xFF0B2542) else Color.Transparent)
+                                .clickable {
+                                    selectedVerseIndex = idx
+                                    val targetMs = project.phrases.getOrNull(idx)?.startMs
+                                    if (hasAnyMedia && targetMs != null) {
+                                        playerController.seekTo(project.trimStartMs + targetMs)
+                                    }
+                                }
+                                .testTag("verse_row_$idx")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .height(if (isSelected) 36.dp else 0.dp)
+                                    .background(if (isSelected) NexaBrightCyan else Color.Transparent)
+                            )
+                            Icon(
+                                imageVector = Icons.Default.DragIndicator,
+                                contentDescription = null,
+                                tint = if (isSelected) NexaIceGray else NexaIceGray.copy(alpha = 0.45f),
+                                modifier = Modifier
+                                    .padding(start = 8.dp)
+                                    .size(18.dp)
+                            )
+                            Text(
+                                text = String.format("%02d", idx + 1),
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
+                                color = if (isSelected) NexaPureWhite else NexaIceGray,
+                                modifier = Modifier.padding(horizontal = 10.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = line,
+                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                        fontSize = 15.sp,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                                    ),
+                                    color = if (isSelected) NexaPureWhite else NexaPureWhite.copy(alpha = 0.88f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (!spanText.isNullOrBlank() && project.subtitleStyle.showSpanishSubtitle) {
+                                    Text(
+                                        text = spanText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = NexaBrightCyan.copy(alpha = 0.85f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (isSelected) {
+                                IconButton(
+                                    onClick = {
+                                        isAddingNewVerse = false
+                                        editingVerseIndex = idx
+                                    },
+                                    modifier = Modifier.testTag("edit_selected_verse_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Edit,
+                                        contentDescription = "Editar verso",
+                                        tint = NexaPureWhite,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            } else {
+                                Spacer(modifier = Modifier.width(12.dp))
+                            }
+                        }
+                        if (!isSelected && idx < verseLines.lastIndex) {
+                            HorizontalDivider(
+                                color = NexaHairlineBorder.copy(alpha = 0.45f),
+                                modifier = Modifier.padding(start = 54.dp)
+                            )
+                        }
+                    }
                 }
             }
 
-            // Paste Primary Lyrics Card (English / Sung Language)
-            item {
-                NexaCard {
-                    SectionHeader(
-                        title = "Letra principal (Inglés / idioma cantado)",
-                        subtitle = "Una línea por frase o verso · Esta letra se sincroniza con la voz",
-                        trailing = {
-                            Row {
-                                TextButton(
-                                    onClick = { txtImportLauncher.launch(arrayOf("text/plain", "*/*")) },
-                                    modifier = Modifier.testTag("import_txt_lyrics_button")
-                                ) {
-                                    Icon(Icons.Default.UploadFile, contentDescription = null, tint = NexaBrightCyan, modifier = Modifier.size(16.dp))
-                                    Text(" .TXT/.LRC/.SRT", color = NexaBrightCyan)
-                                }
-                                if (project.rawLyrics.isNotBlank()) {
-                                    TextButton(
-                                        onClick = { onUpdateLyrics("") },
-                                        modifier = Modifier.testTag("clear_lyrics_button")
-                                    ) {
-                                        Icon(Icons.Default.DeleteOutline, contentDescription = "Limpiar letra", tint = NexaIceGray, modifier = Modifier.size(16.dp))
-                                    }
-                                }
-                            }
-                        }
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = project.rawLyrics,
-                        onValueChange = onUpdateLyrics,
-                        placeholder = {
-                            Text(
-                                "Pega aquí la letra original (ej. en inglés)...\nCada salto de línea será una frase en pantalla.",
-                                color = NexaIceGray.copy(alpha = 0.6f)
-                            )
-                        },
-                        minLines = 5,
-                        maxLines = 12,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = NexaBrightCyan,
-                            unfocusedBorderColor = NexaSurfaceBorder,
-                            focusedTextColor = NexaPureWhite,
-                            unfocusedTextColor = NexaPureWhite,
-                            cursorColor = NexaBrightCyan
-                        ),
-                        shape = RoundedCornerShape(14.dp),
+            // Bottom style dock matching Image 2
+            Surface(
+                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                color = Color(0xFF0B121E),
+                border = BorderStroke(1.dp, NexaHairlineBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Subtle drag handle indicator
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("lyrics_text_input")
+                            .align(Alignment.CenterHorizontally)
+                            .width(34.dp)
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(NexaIceGray.copy(alpha = 0.35f))
                     )
 
-                    Spacer(modifier = Modifier.height(10.dp))
-                    NexaSecondaryButton(
-                        text = if (isOnline) "Buscar letra por nombre de canción" else "Buscar letra online (requiere Internet)",
-                        icon = Icons.Default.Search,
-                        enabled = isOnline && !isTranscribingAudio,
-                        onClick = { showLyricsSearchDialog = true },
-                        testTagName = "search_online_lyrics_button",
+                    // Estilo del verso + Ver todos >
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Spacer(modifier = Modifier.height(8.dp))
-                    if (isTranscribingAudio) {
+                    ) {
+                        Text(
+                            text = "Estilo del verso",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = NexaPureWhite,
+                            modifier = Modifier.weight(1f)
+                        )
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.padding(vertical = 6.dp)
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { activeSheet = LyricsToolSheet.CATALOG }
+                                .padding(horizontal = 6.dp)
+                                .testTag("open_all_styles_catalog_button")
                         ) {
-                            CircularProgressIndicator(
-                                color = NexaBrightCyan,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(20.dp)
-                            )
                             Text(
-                                text = transcriptionStatusMessage ?: "Escuchando canción y extrayendo letra con IA...",
-                                style = MaterialTheme.typography.bodySmall,
+                                text = "Ver todos",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
                                 color = NexaBrightCyan
                             )
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = NexaBrightCyan,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
-                    } else {
-                        NexaSecondaryButton(
-                            text = when {
-                                project.effectiveAudioUri == null -> "Extraer letra del audio (importa media primero)"
-                                !isOnline -> "Extraer letra del audio (requiere Internet)"
-                                else -> "Extraer letra automáticamente del audio con IA"
-                            },
-                            icon = Icons.Default.GraphicEq,
-                            enabled = project.effectiveAudioUri != null && isOnline,
-                            onClick = onTranscribeAudio,
-                            testTagName = "transcribe_audio_ai_button",
-                            modifier = Modifier.fillMaxWidth()
+                    }
+
+                    // Quick style tabs strip matching Image 2 (Cinematic | KARAOKE | BOLD | ...)
+                    val quickTabs = remember {
+                        listOf(
+                            QuickStyleTab(SubtitlePreset.CINEMATIC_LYRICS, "Cinematic", FontStyle.Italic, FontFamily.Serif, FontWeight.Bold),
+                            QuickStyleTab(SubtitlePreset.KARAOKE, "KARAOKE", FontStyle.Italic, FontFamily.SansSerif, FontWeight.ExtraBold),
+                            QuickStyleTab(SubtitlePreset.INVERTED_BOLD, "BOLD", FontStyle.Normal, FontFamily.SansSerif, FontWeight.Black),
+                            QuickStyleTab(SubtitlePreset.FLAME_TEXT_PRO, "FLAME PRO", FontStyle.Normal, FontFamily.SansSerif, FontWeight.ExtraBold),
+                            QuickStyleTab(SubtitlePreset.SYNTHWAVE_NEON, "Neon", FontStyle.Italic, FontFamily.SansSerif, FontWeight.Bold),
+                            QuickStyleTab(SubtitlePreset.CYBER_GLITCH, "Glitch", FontStyle.Normal, FontFamily.Monospace, FontWeight.Bold),
+                            QuickStyleTab(SubtitlePreset.CHROME_LUXE, "Chrome", FontStyle.Normal, FontFamily.Serif, FontWeight.Bold),
+                            QuickStyleTab(SubtitlePreset.AESTHETIC_WAVE, "Wave", FontStyle.Italic, FontFamily.SansSerif, FontWeight.SemiBold),
+                            QuickStyleTab(SubtitlePreset.RETRO_ARCADE, "Retro", FontStyle.Normal, FontFamily.Monospace, FontWeight.Bold)
                         )
                     }
-                }
-            }
-
-            // Dedicated Spanish Lyrics / Bilingual Subtitle Card
-            item {
-                NexaCard(highlighted = project.spanishLyrics.isNotBlank()) {
-                    SectionHeader(
-                        title = "Letra en español / Traducción (Opcional)",
-                        subtitle = if (spanishLineCount > 0) {
-                            "$spanishLineCount / $lineCount líneas · Aparecerá debajo de la letra principal"
-                        } else {
-                            "Agrega la letra en español línea por línea para videos bilingües (EN + ES)"
-                        },
-                        trailing = {
-                            Row {
-                                TextButton(
-                                    onClick = { spanishTxtImportLauncher.launch(arrayOf("text/plain", "*/*")) },
-                                    modifier = Modifier.testTag("import_txt_spanish_lyrics_button")
-                                ) {
-                                    Icon(Icons.Default.UploadFile, contentDescription = null, tint = NexaBrightCyan, modifier = Modifier.size(16.dp))
-                                    Text(" .TXT", color = NexaBrightCyan)
-                                }
-                                if (project.spanishLyrics.isNotBlank()) {
-                                    TextButton(
-                                        onClick = { onUpdateSpanishLyrics("") },
-                                        modifier = Modifier.testTag("clear_spanish_lyrics_button")
-                                    ) {
-                                        Icon(Icons.Default.DeleteOutline, contentDescription = "Limpiar letra en español", tint = NexaIceGray, modifier = Modifier.size(16.dp))
-                                    }
-                                }
-                            }
-                        }
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    OutlinedTextField(
-                        value = project.spanishLyrics,
-                        onValueChange = onUpdateSpanishLyrics,
-                        placeholder = {
-                            Text(
-                                "Escribe o pega aquí la letra en español (mismo número de líneas que la letra principal)...",
-                                color = NexaIceGray.copy(alpha = 0.6f)
-                            )
-                        },
-                        minLines = 4,
-                        maxLines = 10,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = NexaBrightCyan,
-                            unfocusedBorderColor = NexaSurfaceBorder,
-                            focusedTextColor = NexaPureWhite,
-                            unfocusedTextColor = NexaPureWhite,
-                            cursorColor = NexaBrightCyan
-                        ),
-                        shape = RoundedCornerShape(14.dp),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("spanish_lyrics_text_input")
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    if (isTranslating) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.padding(vertical = 6.dp)
-                        ) {
-                            CircularProgressIndicator(
-                                color = NexaBrightCyan,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = translationStatusMessage ?: "Traduciendo letra al español con IA...",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = NexaBrightCyan
-                            )
+                            .horizontalScroll(rememberScrollState())
+                    ) {
+                        quickTabs.forEachIndexed { idx, tab ->
+                            val isSelected = project.subtitleStyle.preset == tab.preset
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clickable { onApplyPreset(tab.preset) }
+                                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                                    .testTag("style_preset_${tab.preset.name}")
+                            ) {
+                                Text(
+                                    text = tab.label,
+                                    color = if (isSelected) NexaPureWhite else NexaPureWhite.copy(alpha = 0.85f),
+                                    fontSize = if (tab.preset == SubtitlePreset.INVERTED_BOLD) 16.sp else 15.sp,
+                                    fontStyle = tab.fontStyle,
+                                    fontFamily = tab.fontFamily,
+                                    fontWeight = tab.fontWeight,
+                                    letterSpacing = if (tab.preset == SubtitlePreset.KARAOKE) 0.5.sp else 0.sp,
+                                    maxLines = 1
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .width(if (isSelected) 72.dp else 0.dp)
+                                        .height(2.5.dp)
+                                        .background(
+                                            if (isSelected) NexaBrightCyan else Color.Transparent,
+                                            RoundedCornerShape(999.dp)
+                                        )
+                                )
+                            }
+                            if (idx < quickTabs.lastIndex) {
+                                VerticalDivider(
+                                    modifier = Modifier.height(24.dp),
+                                    color = NexaHairlineBorder
+                                )
+                            }
                         }
-                    } else {
-                        NexaSecondaryButton(
-                            text = if (isOnline) "Traducir letra al español con IA" else "Traducir con IA (requiere Internet)",
-                            icon = if (isOnline) Icons.Default.AutoAwesome else Icons.Default.Translate,
-                            enabled = project.rawLyrics.isNotBlank() && isOnline,
-                            onClick = onTranslateToSpanish,
-                            testTagName = "translate_spanish_ai_button",
-                            modifier = Modifier.fillMaxWidth()
+                    }
+
+                    HorizontalDivider(color = NexaHairlineBorder.copy(alpha = 0.65f))
+
+                    // 4 style tool buttons (Aa Fuente | Color | Efectos | Ajustes)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        StyleDockToolButton(
+                            label = "Fuente",
+                            customGlyph = "Aa",
+                            onClick = { activeSheet = LyricsToolSheet.FONT },
+                            testTag = "lyrics_tool_font_button",
+                            modifier = Modifier.weight(1f)
+                        )
+                        VerticalDivider(modifier = Modifier.height(30.dp), color = NexaHairlineBorder)
+                        StyleDockToolButton(
+                            label = "Color",
+                            icon = Icons.Default.WaterDrop,
+                            onClick = { activeSheet = LyricsToolSheet.COLOR },
+                            testTag = "lyrics_tool_color_button",
+                            modifier = Modifier.weight(1f)
+                        )
+                        VerticalDivider(modifier = Modifier.height(30.dp), color = NexaHairlineBorder)
+                        StyleDockToolButton(
+                            label = "Efectos",
+                            icon = Icons.Default.AutoAwesome,
+                            onClick = { activeSheet = LyricsToolSheet.EFFECTS },
+                            testTag = "lyrics_tool_effects_button",
+                            modifier = Modifier.weight(1f)
+                        )
+                        VerticalDivider(modifier = Modifier.height(30.dp), color = NexaHairlineBorder)
+                        StyleDockToolButton(
+                            label = "Ajustes",
+                            icon = Icons.Default.Tune,
+                            onClick = { activeSheet = LyricsToolSheet.SETTINGS },
+                            testTag = "lyrics_tool_settings_button",
+                            modifier = Modifier.weight(1f)
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    StyleToggleRow(
-                        label = "Mostrar traducción en español en el video",
-                        checked = project.subtitleStyle.showSpanishSubtitle,
-                        onCheckedChange = { show -> onUpdateStyle { it.copy(showSpanishSubtitle = show) } }
+                    // Bottom primary CTA matching Image 2
+                    NexaStudioCtaButton(
+                        text = "Ir a sincronizar",
+                        leadingIcon = Icons.Default.GraphicEq,
+                        enabled = project.rawLyrics.isNotBlank() || project.spanishLyrics.isNotBlank(),
+                        onClick = {
+                            playerController.pause()
+                            onProceedToSync()
+                        },
+                        testTagName = "lyrics_go_to_sync_button"
                     )
-
-                    if (project.subtitleStyle.showSpanishSubtitle) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "Sincronizada palabra por palabra con la voz principal y usando automáticamente la misma fuente, colores y efecto animado.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = NexaIceGray
-                        )
-                    }
                 }
-            }
-
-            // Isolated Live Style Preview Stage (30fps clock scoped locally to avoid recomposing inputs/sliders)
-            item {
-                IsolatedLyricPreviewCard(
-                    style = project.subtitleStyle,
-                    previewSampleLine = previewSampleLine,
-                    previewSampleSpanish = previewSampleSpanish,
-                    selectedPhrase = project.phrases.getOrNull(selectedCinematicPhraseIdx)
-                )
-            }
-
-            // Full Subtitle Style Controls (Presets, Fonts, Colors, Outline, Shadow, Animation, Position, Size, Aspect)
-            item {
-                SubtitleStyleEditorCard(
-                    style = project.subtitleStyle,
-                    aspectRatio = project.aspectRatio,
-                    videoFitMode = project.videoFitMode,
-                    hasVideo = project.videoUri != null,
-                    onApplyPreset = onApplyPreset,
-                    onUpdateStyle = onUpdateStyle,
-                    onUpdateAspectRatio = onUpdateAspectRatio,
-                    onUpdateVideoFitMode = onUpdateVideoFitMode,
-                    favoriteStyleIds = favoriteStyleIds,
-                    recentStyleIds = recentStyleIds,
-                    onToggleFavoriteStyle = onToggleFavoriteStyle,
-                    onRecordRecentStyle = onRecordRecentStyle,
-                    phrases = project.phrases,
-                    previewSampleLine = previewSampleLine,
-                    selectedCinematicPhraseIndex = selectedCinematicPhraseIdx,
-                    onSelectCinematicPhraseIndex = { selectedCinematicPhraseIdx = it },
-                    customPresets = customPresets,
-                    onSaveCustomPreset = onSaveCustomPreset,
-                    onApplyCustomPreset = onApplyCustomPreset,
-                    onDeleteCustomPreset = onDeleteCustomPreset
-                )
-            }
-
-            item {
-                NexaPrimaryButton(
-                    text = "IR A SINCRONIZAR",
-                    icon = Icons.Default.GraphicEq,
-                    enabled = project.rawLyrics.isNotBlank() || project.spanishLyrics.isNotBlank(),
-                    onClick = onProceedToSync,
-                    testTagName = "lyrics_go_to_sync_button",
-                    modifier = Modifier.fillMaxWidth()
-                )
             }
         }
+    }
+
+    // Bottom sheets for Catalog, Font, Color, Effects, Settings, Import, Translate
+    LyricsEditorModalSheet(
+        activeSheet = activeSheet,
+        style = project.subtitleStyle,
+        aspectRatio = project.aspectRatio,
+        videoFitMode = project.videoFitMode,
+        hasVideo = project.videoUri != null,
+        rawLyrics = project.rawLyrics,
+        spanishLyrics = project.spanishLyrics,
+        isOnline = isOnline,
+        isTranslating = isTranslating,
+        translationStatusMessage = translationStatusMessage,
+        phrases = project.phrases,
+        previewSampleLine = previewSampleLine,
+        selectedCinematicPhraseIdx = clampedSelectedIdx,
+        onSelectCinematicPhraseIdx = { selectedVerseIndex = it },
+        favoriteStyleIds = favoriteStyleIds,
+        recentStyleIds = recentStyleIds,
+        onToggleFavoriteStyle = onToggleFavoriteStyle,
+        onRecordRecentStyle = onRecordRecentStyle,
+        customPresets = customPresets,
+        onSaveCustomPreset = onSaveCustomPreset,
+        onApplyCustomPreset = onApplyCustomPreset,
+        onDeleteCustomPreset = onDeleteCustomPreset,
+        onApplyPreset = onApplyPreset,
+        onUpdateStyle = onUpdateStyle,
+        onUpdateAspectRatio = onUpdateAspectRatio,
+        onUpdateVideoFitMode = onUpdateVideoFitMode,
+        onUpdateLyrics = onUpdateLyrics,
+        onUpdateSpanishLyrics = onUpdateSpanishLyrics,
+        onTranslateToSpanish = onTranslateToSpanish,
+        onImportPrimaryTxt = { txtImportLauncher.launch(arrayOf("text/plain", "*/*")) },
+        onImportSpanishTxt = { spanishTxtImportLauncher.launch(arrayOf("text/plain", "*/*")) },
+        onOpenAllFontsGallery = {
+            activeSheet = LyricsToolSheet.NONE
+            showAllFontsDialog = true
+        },
+        onDismiss = { activeSheet = LyricsToolSheet.NONE }
+    )
+
+    if (showAllFontsDialog) {
+        AllFontsGalleryDialog(
+            selectedFont = project.subtitleStyle.font,
+            onSelectFont = { chosen ->
+                onUpdateStyle { it.copy(font = chosen) }
+                showAllFontsDialog = false
+            },
+            onDismiss = { showAllFontsDialog = false }
+        )
+    }
+
+    if (editingVerseIndex != null) {
+        val idx = editingVerseIndex!!
+        val initialText = if (isAddingNewVerse) "" else verseLines.getOrNull(idx).orEmpty()
+        val initialSpanish = if (isAddingNewVerse) "" else spanishLines.getOrNull(idx).orEmpty()
+        EditVerseDialog(
+            index = idx,
+            totalCount = verseLines.size,
+            initialText = initialText,
+            initialSpanish = initialSpanish,
+            isNewVerse = isAddingNewVerse,
+            onSave = { newText, newSpanish ->
+                val updatedMain = verseLines.toMutableList()
+                val updatedEs = spanishLines.toMutableList()
+                if (isAddingNewVerse) {
+                    updatedMain.add(newText)
+                    if (newSpanish.isNotBlank() || updatedEs.isNotEmpty()) {
+                        while (updatedEs.size < updatedMain.size - 1) updatedEs.add("")
+                        updatedEs.add(newSpanish)
+                    }
+                    selectedVerseIndex = updatedMain.lastIndex
+                } else if (idx in updatedMain.indices) {
+                    updatedMain[idx] = newText
+                    if (newSpanish.isNotBlank() || idx < updatedEs.size) {
+                        while (updatedEs.size <= idx) updatedEs.add("")
+                        updatedEs[idx] = newSpanish
+                    }
+                }
+                onUpdateLyrics(updatedMain.joinToString("\n"))
+                if (updatedEs.any { it.isNotBlank() }) {
+                    onUpdateSpanishLyrics(updatedEs.joinToString("\n"))
+                }
+                editingVerseIndex = null
+                isAddingNewVerse = false
+            },
+            onMoveUp = {
+                if (!isAddingNewVerse && idx > 0 && idx < verseLines.size) {
+                    val m = verseLines.toMutableList()
+                    val tmp = m[idx - 1]; m[idx - 1] = m[idx]; m[idx] = tmp
+                    onUpdateLyrics(m.joinToString("\n"))
+                    if (idx < spanishLines.size) {
+                        val s = spanishLines.toMutableList()
+                        val st = s[idx - 1]; s[idx - 1] = s[idx]; s[idx] = st
+                        onUpdateSpanishLyrics(s.joinToString("\n"))
+                    }
+                    selectedVerseIndex = idx - 1
+                    editingVerseIndex = idx - 1
+                }
+            },
+            onMoveDown = {
+                if (!isAddingNewVerse && idx < verseLines.lastIndex) {
+                    val m = verseLines.toMutableList()
+                    val tmp = m[idx + 1]; m[idx + 1] = m[idx]; m[idx] = tmp
+                    onUpdateLyrics(m.joinToString("\n"))
+                    if (idx + 1 < spanishLines.size) {
+                        val s = spanishLines.toMutableList()
+                        val st = s[idx + 1]; s[idx + 1] = s[idx]; s[idx] = st
+                        onUpdateSpanishLyrics(s.joinToString("\n"))
+                    }
+                    selectedVerseIndex = idx + 1
+                    editingVerseIndex = idx + 1
+                }
+            },
+            onDelete = {
+                if (!isAddingNewVerse && idx in verseLines.indices) {
+                    val m = verseLines.toMutableList().apply { removeAt(idx) }
+                    onUpdateLyrics(m.joinToString("\n"))
+                    if (idx in spanishLines.indices) {
+                        val s = spanishLines.toMutableList().apply { removeAt(idx) }
+                        onUpdateSpanishLyrics(s.joinToString("\n"))
+                    }
+                    selectedVerseIndex = (idx - 1).coerceAtLeast(0)
+                }
+                editingVerseIndex = null
+                isAddingNewVerse = false
+            },
+            onDismiss = {
+                editingVerseIndex = null
+                isAddingNewVerse = false
+            }
+        )
     }
 
     if (showLyricsSearchDialog) {
@@ -597,6 +1099,126 @@ fun LyricsEditorScreen(
                 onClearLyricsSearch()
                 showLyricsSearchDialog = false
             }
+        )
+    }
+
+    if (showFullscreen && hasAnyMedia) {
+        FullscreenVideoPreviewDialog(
+            videoPlayer = playerController.videoPlayer,
+            hasVideo = project.videoUri != null,
+            aspectRatio = project.aspectRatio,
+            currentTimeMs = (currentPosMs - project.trimStartMs).coerceAtLeast(0L),
+            durationMs = safeDurationMs,
+            isPlaying = isPlaying,
+            phrases = livePreviewPhrases,
+            style = project.subtitleStyle,
+            showLyrics = true,
+            backgroundImageUri = project.backgroundImageUri,
+            fitMode = project.videoFitMode,
+            sourceVideoUri = project.videoUri,
+            showWatermark = showWatermark,
+            onTogglePlayPause = { playerController.togglePlayPause() },
+            onDismiss = { showFullscreen = false }
+        )
+    }
+}
+
+private data class QuickStyleTab(
+    val preset: SubtitlePreset,
+    val label: String,
+    val fontStyle: FontStyle,
+    val fontFamily: FontFamily,
+    val fontWeight: FontWeight
+)
+
+@Composable
+private fun QuickLyricsAction(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    isBusy: Boolean = false
+) {
+    val tint = if (enabled) NexaBrightCyan else NexaIceGray.copy(alpha = 0.45f)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = modifier
+            .heightIn(min = 54.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = 4.dp, horizontal = 2.dp)
+            .testTag(testTag)
+    ) {
+        if (isBusy) {
+            CircularProgressIndicator(
+                color = NexaBrightCyan,
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(20.dp)
+            )
+        } else {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = tint,
+                modifier = Modifier.size(21.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+            color = if (enabled) NexaPureWhite else NexaIceGray.copy(alpha = 0.45f),
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun StyleDockToolButton(
+    label: String,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    customGlyph: String? = null
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = modifier
+            .heightIn(min = 50.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp)
+            .testTag(testTag)
+    ) {
+        if (customGlyph != null) {
+            Text(
+                text = customGlyph,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = NexaBrightCyan
+            )
+        } else if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = NexaBrightCyan,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+            color = NexaPureWhite,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }
@@ -704,7 +1326,7 @@ private fun OnlineLyricsSearchDialog(
                 when (searchState) {
                     is LyricsSearchUiState.Idle -> {
                         Text(
-                            text = "Escribe el nombre de la canción y artista y presiona Buscar.",
+                            text = "Escribí el nombre de la canción y artista y presioná Buscar.",
                             style = MaterialTheme.typography.bodySmall,
                             color = NexaIceGray
                         )
@@ -749,7 +1371,7 @@ private fun OnlineLyricsSearchDialog(
                         if (searchState.items.isEmpty()) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
-                                    text = "No encontramos \"${searchState.query}\" en el catálogo. Prueba solo con el título o extráela directo del audio.",
+                                    text = "No encontramos \"${searchState.query}\". Probá solo con el título o extraela directo del audio.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = NexaIceGray
                                 )
@@ -862,118 +1484,10 @@ private fun OnlineLyricsSearchDialog(
     }
 }
 
-@Composable
-private fun IsolatedLyricPreviewCard(
-    style: SubtitleStyle,
-    previewSampleLine: String,
-    previewSampleSpanish: String?,
-    selectedPhrase: LyricPhrase? = null
-) {
-    // Monotonic clock keeps flames/glow alive continuously with zero loop jump at 3.6s
-    var monotonicMs by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            monotonicMs += 33L
-            delay(33L)
-        }
-    }
-    val demoCycleMs = monotonicMs % 3600L
-
-    val previewPhrases = remember(style.isCinematicLyricsActive, selectedPhrase) {
-        if (style.isCinematicLyricsActive && selectedPhrase != null) {
-            val tokens = if (selectedPhrase.words.isNotEmpty()) {
-                selectedPhrase.words.map { it.text }
-            } else {
-                selectedPhrase.text.split(Regex("\\s+")).filter { it.isNotBlank() }
-            }
-            if (tokens.isEmpty()) {
-                emptyList()
-            } else {
-                val span = 3000L
-                val demoWords = tokens.mapIndexed { idx, w ->
-                    val ws = (span * idx) / tokens.size
-                    val we = (span * (idx + 1)) / tokens.size
-                    WordTiming(text = w, startMs = ws, endMs = we)
-                }
-                listOf(
-                    selectedPhrase.copy(
-                        startMs = 0L,
-                        endMs = 3600L,
-                        words = demoWords
-                    )
-                )
-            }
-        } else {
-            emptyList()
-        }
-    }
-
-    NexaCard(highlighted = true) {
-        SectionHeader(
-            title = "Vista previa de subtítulos",
-            subtitle = buildString {
-                append("${style.preset.label} · ${style.font.label}")
-                if (style.isInvertedBoldActive) {
-                    append(" · Difference en vivo")
-                } else if (style.isCinematicLyricsActive) {
-                    append(" · 3 Tipografías Golden Glow")
-                } else if (style.isFlameProActive) {
-                    append(" · Fuego ${style.flameColorPreset.label}")
-                }
-                if (!previewSampleSpanish.isNullOrBlank() && style.showSpanishSubtitle) {
-                    append(" · Bilingüe")
-                }
-            }
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        val hasBilingualPreview = !previewSampleSpanish.isNullOrBlank() && style.showSpanishSubtitle
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(
-                    when {
-                        style.isInvertedBoldActive -> 208.dp
-                        style.isCinematicLyricsActive && hasBilingualPreview -> 252.dp
-                        style.isCinematicLyricsActive -> 228.dp
-                        style.isFlameProActive && hasBilingualPreview -> 268.dp
-                        style.isFlameProActive -> 224.dp
-                        hasBilingualPreview -> 212.dp
-                        else -> 190.dp
-                    }
-                )
-                .clip(RoundedCornerShape(14.dp))
-                .background(
-                    Brush.linearGradient(
-                        listOf(Color(0xFF040A17), Color(0xFF0A1D3D), Color(0xFF05080F))
-                    )
-                )
-                .border(1.dp, NexaSurfaceBorder, RoundedCornerShape(14.dp))
-                .testTag("lyrics_live_preview_box")
-        ) {
-            if (style.isInvertedBoldActive) {
-                InvertedBoldLiveDemoCanvas(
-                    currentTimeMs = demoCycleMs,
-                    effectTimeMs = monotonicMs,
-                    phrases = previewPhrases,
-                    demoFallbackText = previewSampleLine,
-                    style = style,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                LyricOverlayCanvas(
-                    currentTimeMs = demoCycleMs,
-                    phrases = previewPhrases,
-                    style = style,
-                    demoFallbackText = previewSampleLine,
-                    demoFallbackSpanish = previewSampleSpanish,
-                    effectTimeMs = monotonicMs,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        }
-    }
-}
-
+/**
+ * Full subtitle style editor card preserved for PreviewScreen's settings sheet
+ * (with the pre-existing duplicate VideoFitMode block removed).
+ */
 @Composable
 fun SubtitleStyleEditorCard(
     style: SubtitleStyle,
@@ -1062,11 +1576,10 @@ fun SubtitleStyleEditorCard(
     NexaCard {
         SectionHeader(
             title = "Estilos de subtítulos",
-            subtitle = "${NexaTextStyleCatalog.allStyles.size} estilos Pro · ${SubtitleFont.entries.size} tipografías · ${SubtitleAnimation.entries.size} efectos animados en vista previa y MP4"
+            subtitle = "${NexaTextStyleCatalog.allStyles.size} estilos Pro · ${SubtitleFont.entries.size} tipografías · ${SubtitleAnimation.entries.size} efectos animados"
         )
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Searchable & categorized 1,050-style studio catalog browser with Favorites & Recents
         TextStyleCatalogBrowser(
             currentStyle = style,
             favoriteStyleIds = favoriteStyleIds,
@@ -1084,41 +1597,17 @@ fun SubtitleStyleEditorCard(
         )
 
         Spacer(modifier = Modifier.height(14.dp))
-
-        // Quick Presets Strip (FLAME TEXT PRO + Featured Studio Presets)
         Text("Presets rápidos (${SubtitlePreset.entries.size})", style = MaterialTheme.typography.labelLarge, color = NexaPureWhite)
         Spacer(modifier = Modifier.height(8.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(SubtitlePreset.entries) { preset ->
-                val presetIcon = when (preset) {
-                    SubtitlePreset.FLAME_TEXT_PRO -> Icons.Default.LocalFireDepartment
-                    SubtitlePreset.CINEMATIC_LYRICS -> Icons.Default.MovieFilter
-                    SubtitlePreset.INVERTED_BOLD -> Icons.Default.Contrast
-                    SubtitlePreset.CYBER_GLITCH -> Icons.Default.BlurOn
-                    SubtitlePreset.STORM_ELECTRIC -> Icons.Default.Bolt
-                    SubtitlePreset.CHROME_LUXE -> Icons.Default.AutoAwesome
-                    SubtitlePreset.SYNTHWAVE_NEON -> Icons.Default.LightMode
-                    SubtitlePreset.AESTHETIC_WAVE -> Icons.Default.Waves
-                    SubtitlePreset.RETRO_ARCADE -> Icons.Default.Keyboard
-                    else -> null
-                }
                 FilterChip(
                     selected = style.preset == preset,
                     onClick = { onApplyPreset(preset) },
-                    leadingIcon = presetIcon?.let { iconVec ->
-                        {
-                            Icon(
-                                imageVector = iconVec,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    },
                     label = { Text(preset.label) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = NexaElectricBlue,
-                        selectedLabelColor = NexaPureWhite,
-                        selectedLeadingIconColor = NexaPureWhite
+                        selectedLabelColor = NexaPureWhite
                     ),
                     modifier = Modifier.testTag("style_preset_${preset.name}")
                 )
@@ -1126,18 +1615,12 @@ fun SubtitleStyleEditorCard(
         }
 
         Spacer(modifier = Modifier.height(12.dp))
-
-        // User-saved custom presets ("Mis presets")
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text(
-                text = "Mis presets (${customPresets.size})",
-                style = MaterialTheme.typography.labelLarge,
-                color = NexaPureWhite
-            )
+            Text("Mis presets (${customPresets.size})", style = MaterialTheme.typography.labelLarge, color = NexaPureWhite)
             TextButton(
                 onClick = {
                     presetNameDraft = ""
@@ -1145,12 +1628,7 @@ fun SubtitleStyleEditorCard(
                 },
                 modifier = Modifier.testTag("save_custom_preset_button")
             ) {
-                Icon(
-                    imageVector = Icons.Default.BookmarkAdd,
-                    contentDescription = null,
-                    tint = NexaBrightCyan,
-                    modifier = Modifier.size(18.dp)
-                )
+                Icon(Icons.Default.BookmarkAdd, contentDescription = null, tint = NexaBrightCyan, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.size(6.dp))
                 Text("Guardar actual", color = NexaBrightCyan, fontWeight = FontWeight.SemiBold)
             }
@@ -1171,52 +1649,23 @@ fun SubtitleStyleEditorCard(
                                     .clickable { onDeleteCustomPreset(saved.id) }
                                     .testTag("delete_custom_preset_${saved.id}")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Eliminar preset ${saved.name}",
-                                    tint = NexaIceGray,
-                                    modifier = Modifier.size(16.dp)
-                                )
+                                Icon(Icons.Default.Close, contentDescription = "Eliminar preset ${saved.name}", tint = NexaIceGray, modifier = Modifier.size(16.dp))
                             }
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = NexaSurfaceElevated,
-                            labelColor = NexaPureWhite
-                        ),
-                        modifier = Modifier.testTag("custom_preset_chip_${saved.id}")
+                        }
                     )
                 }
             }
-        } else {
-            Text(
-                text = "Guarda tu configuración exacta para reutilizarla en otros videos.",
-                style = MaterialTheme.typography.bodySmall,
-                color = NexaIceGray
-            )
         }
 
         Spacer(modifier = Modifier.height(12.dp))
-
-        // Animated INVERTED BOLD thumbnail card directly inside the style selector
         InvertedBoldAnimatedThumbnail(
             selected = style.isInvertedBoldActive,
             onClick = { onApplyPreset(SubtitlePreset.INVERTED_BOLD) },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(84.dp)
+            modifier = Modifier.fillMaxWidth().height(84.dp)
         )
-
         Spacer(modifier = Modifier.height(12.dp))
-
-        // Dedicated INVERTED BOLD Controls (Difference toggle, intensity, size, width, spacing, 1-5 words, position)
-        InvertedBoldControlPanel(
-            style = style,
-            onUpdateStyle = onUpdateStyle
-        )
-
+        InvertedBoldControlPanel(style = style, onUpdateStyle = onUpdateStyle)
         Spacer(modifier = Modifier.height(12.dp))
-
-        // Dedicated Cinematic Lyrics 3-Tier Golden Glow Controls
         CinematicLyricsControlPanel(
             style = style,
             phrases = phrases,
@@ -1228,14 +1677,8 @@ fun SubtitleStyleEditorCard(
             },
             onUpdateStyle = onUpdateStyle
         )
-
         Spacer(modifier = Modifier.height(12.dp))
-
-        // Dedicated FLAME TEXT PRO Engine Controls (Color, HEX, Intensity, Speed)
-        FlameTextProControlPanel(
-            style = style,
-            onUpdateStyle = onUpdateStyle
-        )
+        FlameTextProControlPanel(style = style, onUpdateStyle = onUpdateStyle)
 
         Spacer(modifier = Modifier.height(14.dp))
         Row(
@@ -1243,68 +1686,21 @@ fun SubtitleStyleEditorCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text(
-                text = "Tipografía (${SubtitleFont.entries.size} fuentes)",
-                style = MaterialTheme.typography.labelLarge,
-                color = NexaPureWhite
-            )
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = NexaSurfaceElevated,
-                border = BorderStroke(1.dp, NexaSurfaceBorder),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable { showAllFontsDialog = true }
-                    .testTag("style_open_all_fonts_button")
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.GridView,
-                        contentDescription = "Ver todas las fuentes",
-                        tint = NexaBrightCyan,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = "Ver todas",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = NexaBrightCyan,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
+            Text("Tipografía (${SubtitleFont.entries.size} fuentes)", style = MaterialTheme.typography.labelLarge, color = NexaPureWhite)
+            TextButton(onClick = { showAllFontsDialog = true }) {
+                Text("Ver todas", color = NexaBrightCyan, fontWeight = FontWeight.SemiBold)
             }
         }
-        Spacer(modifier = Modifier.height(8.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(SubtitleFont.entries) { font ->
                 val previewFamily = remember(font) { FontFamily(Font(font.fontRes)) }
-                val chipFontSize = when (font) {
-                    SubtitleFont.PRESS_START_2P -> 9.sp
-                    SubtitleFont.SILKSCREEN, SubtitleFont.RUBIK_MONO_ONE, SubtitleFont.ROCK_SALT, SubtitleFont.TOURNEY -> 11.sp
-                    else -> 13.sp
-                }
                 FilterChip(
                     selected = style.font == font,
                     onClick = { onUpdateStyle { it.copy(font = font) } },
-                    label = {
-                        Text(
-                            text = font.label,
-                            fontFamily = previewFamily,
-                            fontSize = chipFontSize
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = NexaElectricBlue.copy(alpha = 0.3f),
-                        selectedLabelColor = NexaBrightCyan
-                    ),
-                    modifier = Modifier.testTag("style_font_${font.name}")
+                    label = { Text(font.label, fontFamily = previewFamily) }
                 )
             }
         }
-
         if (showAllFontsDialog) {
             AllFontsGalleryDialog(
                 selectedFont = style.font,
@@ -1317,132 +1713,13 @@ fun SubtitleStyleEditorCard(
         }
 
         Spacer(modifier = Modifier.height(14.dp))
-        Text("Efectos y animaciones (${SubtitleAnimation.entries.size})", style = MaterialTheme.typography.labelLarge, color = NexaPureWhite)
-        Spacer(modifier = Modifier.height(8.dp))
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(SubtitleAnimation.entries) { anim ->
-                val animIcon = when (anim) {
-                    SubtitleAnimation.FLAME_PRO,
-                    SubtitleAnimation.FIRE_EMBERS -> Icons.Default.LocalFireDepartment
-                    SubtitleAnimation.GLITCH_RGB,
-                    SubtitleAnimation.VHS_RETRO,
-                    SubtitleAnimation.HOLOGRAM_SCAN,
-                    SubtitleAnimation.CRT_SCANLINE,
-                    SubtitleAnimation.CYBER_GRID -> Icons.Default.BlurOn
-                    SubtitleAnimation.ELECTRIC_LIGHTNING,
-                    SubtitleAnimation.SHAKE_BASS,
-                    SubtitleAnimation.LASER_BEAM -> Icons.Default.Bolt
-                    SubtitleAnimation.CHROME_SHINE,
-                    SubtitleAnimation.CHROME_WAVE,
-                    SubtitleAnimation.GOLD_LUXURY,
-                    SubtitleAnimation.GOLD_SPARKLE,
-                    SubtitleAnimation.RAINBOW_FLOW,
-                    SubtitleAnimation.ICE_FROST,
-                    SubtitleAnimation.STARDUST_GALAXY,
-                    SubtitleAnimation.DIAMOND_GLINT -> Icons.Default.AutoAwesome
-                    SubtitleAnimation.NEON_PULSE,
-                    SubtitleAnimation.NEON_FLICKER,
-                    SubtitleAnimation.SPOTLIGHT_SWEEP,
-                    SubtitleAnimation.MIRROR_REFLECT -> Icons.Default.LightMode
-                    SubtitleAnimation.WAVE_FLOAT,
-                    SubtitleAnimation.LIQUID_MELT,
-                    SubtitleAnimation.BLOOD_DRIP,
-                    SubtitleAnimation.GRAFFITI_SPRAY,
-                    SubtitleAnimation.SMOKE_MIST,
-                    SubtitleAnimation.ECHO_TRAIL -> Icons.Default.Waves
-                    SubtitleAnimation.TYPEWRITER,
-                    SubtitleAnimation.MATRIX_RAIN -> Icons.Default.Keyboard
-                    SubtitleAnimation.CINEMATIC_GLOW -> Icons.Default.MovieFilter
-                    SubtitleAnimation.INVERTED_DIFF -> Icons.Default.Contrast
-                    else -> null
-                }
-                FilterChip(
-                    selected = style.animation == anim,
-                    onClick = {
-                        onUpdateStyle { current ->
-                            when (anim) {
-                                SubtitleAnimation.FLAME_PRO -> current.copy(
-                                    animation = anim,
-                                    flameEnabled = true,
-                                    cinematicLyrics = current.cinematicLyrics.copy(enabled = false),
-                                    invertedBold = current.invertedBold.copy(enabled = false)
-                                )
-                                SubtitleAnimation.CINEMATIC_GLOW -> current.copy(
-                                    animation = anim,
-                                    preset = SubtitlePreset.CINEMATIC_LYRICS,
-                                    flameEnabled = false,
-                                    cinematicLyrics = current.cinematicLyrics.copy(enabled = true),
-                                    invertedBold = current.invertedBold.copy(enabled = false)
-                                )
-                                SubtitleAnimation.INVERTED_DIFF -> current.copy(
-                                    animation = anim,
-                                    preset = SubtitlePreset.INVERTED_BOLD,
-                                    font = SubtitleFont.ARCHIVO_BLACK,
-                                    primaryColorArgb = 0xFFFFFFFFL,
-                                    outlineEnabled = false,
-                                    outlineWidthDp = 0f,
-                                    shadowEnabled = false,
-                                    shadowRadiusDp = 0f,
-                                    uppercase = true,
-                                    flameEnabled = false,
-                                    cinematicLyrics = current.cinematicLyrics.copy(enabled = false),
-                                    invertedBold = current.invertedBold.copy(enabled = true)
-                                )
-                                else -> current.copy(
-                                    animation = anim,
-                                    flameEnabled = false,
-                                    cinematicLyrics = current.cinematicLyrics.copy(enabled = false),
-                                    invertedBold = current.invertedBold.copy(enabled = false),
-                                    preset = if (
-                                        current.preset == SubtitlePreset.FLAME_TEXT_PRO ||
-                                        current.preset == SubtitlePreset.CINEMATIC_LYRICS ||
-                                        current.preset == SubtitlePreset.INVERTED_BOLD
-                                    ) {
-                                        when (anim) {
-                                            SubtitleAnimation.GLITCH_RGB -> SubtitlePreset.CYBER_GLITCH
-                                            SubtitleAnimation.ELECTRIC_LIGHTNING -> SubtitlePreset.STORM_ELECTRIC
-                                            SubtitleAnimation.CHROME_SHINE -> SubtitlePreset.CHROME_LUXE
-                                            SubtitleAnimation.NEON_PULSE -> SubtitlePreset.SYNTHWAVE_NEON
-                                            SubtitleAnimation.WAVE_FLOAT -> SubtitlePreset.AESTHETIC_WAVE
-                                            SubtitleAnimation.TYPEWRITER -> SubtitlePreset.RETRO_ARCADE
-                                            else -> SubtitlePreset.KARAOKE
-                                        }
-                                    } else {
-                                        current.preset
-                                    }
-                                )
-                            }
-                        }
-                    },
-                    leadingIcon = animIcon?.let { iconVec ->
-                        {
-                            Icon(
-                                imageVector = iconVec,
-                                contentDescription = null,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
-                    },
-                    label = { Text(anim.label) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = NexaElectricBlue.copy(alpha = 0.3f),
-                        selectedLabelColor = NexaBrightCyan,
-                        selectedLeadingIconColor = NexaBrightCyan
-                    ),
-                    modifier = Modifier.testTag("style_anim_${anim.name}")
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
         NexaColorSelectorRow(
             title = "Color principal",
             selectedArgb = style.primaryColorArgb,
             onColorSelected = { argb -> onUpdateStyle { it.copy(primaryColorArgb = argb) } },
             testTagPrefix = "style_primary_color"
         )
-
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(12.dp))
         NexaColorSelectorRow(
             title = "Color resaltado / efecto",
             selectedArgb = style.highlightColorArgb,
@@ -1457,17 +1734,12 @@ fun SubtitleStyleEditorCard(
             SubtitlePosition.entries.forEach { pos ->
                 FilterChip(
                     selected = style.position == pos,
-                    onClick = {
-                        onUpdateStyle {
-                            it.copy(position = pos, verticalOffsetPercent = pos.defaultYPercent)
-                        }
-                    },
+                    onClick = { onUpdateStyle { it.copy(position = pos, verticalOffsetPercent = pos.defaultYPercent) } },
                     label = { Text(pos.label) },
                     modifier = Modifier.weight(1f)
                 )
             }
         }
-
         Spacer(modifier = Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             AspectRatioFormat.entries.forEach { fmt ->
@@ -1479,27 +1751,6 @@ fun SubtitleStyleEditorCard(
                 )
             }
         }
-
-        if (hasVideo) {
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                VideoFitMode.entries.forEach { mode ->
-                    FilterChip(
-                        selected = videoFitMode == mode,
-                        onClick = { onUpdateVideoFitMode(mode) },
-                        label = { Text(mode.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = NexaElectricBlue.copy(alpha = 0.28f),
-                            selectedLabelColor = NexaBrightCyan
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("style_fit_${mode.name}")
-                    )
-                }
-            }
-        }
-
         if (hasVideo) {
             Spacer(modifier = Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1521,233 +1772,24 @@ fun SubtitleStyleEditorCard(
         }
 
         Spacer(modifier = Modifier.height(12.dp))
-        StyleSliderRow(
-            label = "Tamaño de letra",
-            valueLabel = "${style.fontSizeSp.toInt()} sp",
-            value = style.fontSizeSp,
-            valueRange = 22f..60f,
-            onValueChange = { size -> onUpdateStyle { it.copy(fontSizeSp = size) } }
-        )
-
-        StyleSliderRow(
-            label = "Altura vertical",
-            valueLabel = "${(style.verticalOffsetPercent * 100).toInt()}%",
-            value = style.verticalOffsetPercent,
-            valueRange = 0.14f..0.88f,
-            onValueChange = { y -> onUpdateStyle { it.copy(verticalOffsetPercent = y) } }
-        )
-
-        StyleToggleRow(
-            label = "Contorno (stroke)",
-            checked = style.outlineEnabled,
-            onCheckedChange = { on -> onUpdateStyle { it.copy(outlineEnabled = on) } }
-        )
-        if (style.outlineEnabled) {
-            StyleSliderRow(
-                label = "Grosor de contorno",
-                valueLabel = "${style.outlineWidthDp.toInt()} px",
-                value = style.outlineWidthDp,
-                valueRange = 1f..10f,
-                onValueChange = { w -> onUpdateStyle { it.copy(outlineWidthDp = w) } }
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            NexaColorSelectorRow(
-                title = "Color de contorno",
-                selectedArgb = style.outlineColorArgb,
-                onColorSelected = { argb -> onUpdateStyle { it.copy(outlineColorArgb = argb) } },
-                testTagPrefix = "style_outline_color"
-            )
-            Spacer(modifier = Modifier.height(8.dp))
+        SheetSliderRow("Tamaño de letra", "${style.fontSizeSp.toInt()} sp", style.fontSizeSp, 22f..60f) { size ->
+            onUpdateStyle { it.copy(fontSizeSp = size) }
         }
-
-        StyleToggleRow(
-            label = "Sombra / brillo",
-            checked = style.shadowEnabled,
-            onCheckedChange = { on -> onUpdateStyle { it.copy(shadowEnabled = on) } }
-        )
-        if (style.shadowEnabled) {
-            StyleSliderRow(
-                label = "Radio de sombra",
-                valueLabel = "${style.shadowRadiusDp.toInt()} px",
-                value = style.shadowRadiusDp,
-                valueRange = 2f..22f,
-                onValueChange = { r -> onUpdateStyle { it.copy(shadowRadiusDp = r) } }
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            NexaColorSelectorRow(
-                title = "Color de sombra / brillo",
-                selectedArgb = style.shadowColorArgb,
-                onColorSelected = { argb -> onUpdateStyle { it.copy(shadowColorArgb = argb) } },
-                testTagPrefix = "style_shadow_color",
-                allowAlpha = true
-            )
-            Spacer(modifier = Modifier.height(8.dp))
+        SheetSliderRow("Altura vertical", "${(style.verticalOffsetPercent * 100).toInt()}%", style.verticalOffsetPercent, 0.14f..0.88f) { y ->
+            onUpdateStyle { it.copy(verticalOffsetPercent = y) }
         }
-
-        StyleToggleRow(
-            label = "Mostrar en MAYÚSCULAS",
-            checked = style.uppercase,
-            onCheckedChange = { up -> onUpdateStyle { it.copy(uppercase = up) } }
-        )
-
-        Spacer(modifier = Modifier.height(14.dp))
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(
-                text = "Acabados avanzados (Relleno, Fondo, 3D)",
-                style = MaterialTheme.typography.titleSmall,
-                color = NexaPureWhite,
-                fontWeight = FontWeight.Bold
-            )
-            TextButton(
-                onClick = {
-                    onUpdateStyle {
-                        it.copy(
-                            textFillStyle = TextFillStyle.SOLID,
-                            backdropStyle = TextBackdropStyle.NONE,
-                            extrude3dDepthDp = 0f,
-                            skewX = 0f,
-                            letterSpacingEm = 0f,
-                            effectSpeed = 1f
-                        )
-                    }
-                },
-                modifier = Modifier.testTag("style_reset_finishes_button")
-            ) {
-                Text("Restablecer", color = NexaBrightCyan, fontSize = 12.sp)
-            }
+        SheetToggleRow("Contorno (stroke)", style.outlineEnabled) { on ->
+            onUpdateStyle { it.copy(outlineEnabled = on) }
         }
-
-        Spacer(modifier = Modifier.height(6.dp))
-        Text("Tipo de relleno", style = MaterialTheme.typography.labelLarge, color = NexaPureWhite)
-        Spacer(modifier = Modifier.height(6.dp))
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(TextFillStyle.entries) { fill ->
-                FilterChip(
-                    selected = style.textFillStyle == fill,
-                    onClick = { onUpdateStyle { it.copy(textFillStyle = fill) } },
-                    label = { Text(fill.label) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = NexaElectricBlue.copy(alpha = 0.32f),
-                        selectedLabelColor = NexaBrightCyan
-                    ),
-                    modifier = Modifier.testTag("style_fill_${fill.name}")
-                )
-            }
+        SheetToggleRow("Sombra / brillo", style.shadowEnabled) { on ->
+            onUpdateStyle { it.copy(shadowEnabled = on) }
         }
-
-        Spacer(modifier = Modifier.height(10.dp))
-        Text("Fondo / marco de texto", style = MaterialTheme.typography.labelLarge, color = NexaPureWhite)
-        Spacer(modifier = Modifier.height(6.dp))
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(TextBackdropStyle.entries) { backdrop ->
-                FilterChip(
-                    selected = style.backdropStyle == backdrop,
-                    onClick = { onUpdateStyle { it.copy(backdropStyle = backdrop) } },
-                    label = { Text(backdrop.label) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = NexaElectricBlue.copy(alpha = 0.32f),
-                        selectedLabelColor = NexaBrightCyan
-                    ),
-                    modifier = Modifier.testTag("style_backdrop_${backdrop.name}")
-                )
-            }
+        SheetToggleRow("Mostrar en MAYÚSCULAS", style.uppercase) { up ->
+            onUpdateStyle { it.copy(uppercase = up) }
         }
-
-        Spacer(modifier = Modifier.height(10.dp))
-        NexaColorSelectorRow(
-            title = "Color secundario / 3er tono",
-            selectedArgb = style.accentColorArgb,
-            onColorSelected = { argb -> onUpdateStyle { it.copy(accentColorArgb = argb) } },
-            testTagPrefix = "style_accent"
-        )
-
-        Spacer(modifier = Modifier.height(10.dp))
-        StyleSliderRow(
-            label = "Relieve 3D (extrusión)",
-            valueLabel = if (style.extrude3dDepthDp <= 0.1f) "Off" else String.format("%.1f dp", style.extrude3dDepthDp),
-            value = style.extrude3dDepthDp.coerceIn(0f, 8f),
-            valueRange = 0f..8f,
-            onValueChange = { depth -> onUpdateStyle { it.copy(extrude3dDepthDp = depth) } }
-        )
-        StyleSliderRow(
-            label = "Inclinación (itálica / skew)",
-            valueLabel = String.format("%+.2f", style.skewX),
-            value = style.skewX.coerceIn(-0.25f, 0.15f),
-            valueRange = -0.25f..0.15f,
-            onValueChange = { skew -> onUpdateStyle { it.copy(skewX = skew) } }
-        )
-        StyleSliderRow(
-            label = "Espaciado entre letras",
-            valueLabel = String.format("%+.2f em", style.letterSpacingEm),
-            value = style.letterSpacingEm.coerceIn(-0.02f, 0.20f),
-            valueRange = -0.02f..0.20f,
-            onValueChange = { spacing -> onUpdateStyle { it.copy(letterSpacingEm = spacing) } }
-        )
-        StyleSliderRow(
-            label = "Velocidad de animación",
-            valueLabel = String.format("%.2fx", style.effectSpeed),
-            value = style.effectSpeed.coerceIn(0.4f, 2.0f),
-            valueRange = 0.4f..2.0f,
-            onValueChange = { speed -> onUpdateStyle { it.copy(effectSpeed = speed) } }
-        )
-    }
-}
-
-@Composable
-private fun StyleSliderRow(
-    label: String,
-    valueLabel: String,
-    value: Float,
-    valueRange: ClosedFloatingPointRange<Float>,
-    onValueChange: (Float) -> Unit
-) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(label, style = MaterialTheme.typography.bodySmall, color = NexaIceGray)
-            Text(valueLabel, style = MaterialTheme.typography.labelMedium, color = NexaBrightCyan)
+        SheetToggleRow("Mostrar traducción en español", style.showSpanishSubtitle) { show ->
+            onUpdateStyle { it.copy(showSpanishSubtitle = show) }
         }
-        Slider(
-            value = value,
-            onValueChange = onValueChange,
-            valueRange = valueRange,
-            colors = SliderDefaults.colors(
-                thumbColor = NexaBrightCyan,
-                activeTrackColor = NexaElectricBlue,
-                inactiveTrackColor = NexaSurfaceElevated
-            )
-        )
-    }
-}
-
-@Composable
-private fun StyleToggleRow(
-    label: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp)
-    ) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = NexaPureWhite)
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = NexaPureWhite,
-                checkedTrackColor = NexaElectricBlue
-            )
-        )
     }
 }
 
@@ -1791,7 +1833,7 @@ private fun AllFontsGalleryDialog(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Elige cualquier tipografía con vista previa real",
+                            text = "Elegí cualquier tipografía con vista previa real",
                             style = MaterialTheme.typography.bodySmall,
                             color = NexaIceGray
                         )
@@ -1800,15 +1842,11 @@ private fun AllFontsGalleryDialog(
                         Icon(Icons.Default.Close, contentDescription = "Cerrar", tint = NexaIceGray)
                     }
                 }
-
                 Spacer(modifier = Modifier.height(10.dp))
-
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    leadingIcon = {
-                        Icon(Icons.Default.Search, contentDescription = null, tint = NexaBrightCyan)
-                    },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = NexaBrightCyan) },
                     trailingIcon = if (query.isNotEmpty()) {
                         {
                             IconButton(onClick = { query = "" }) {
@@ -1816,9 +1854,7 @@ private fun AllFontsGalleryDialog(
                             }
                         }
                     } else null,
-                    placeholder = {
-                        Text("Buscar fuente (ej. Montserrat, Glitch, Neon, Script...)", color = NexaIceGray.copy(alpha = 0.6f))
-                    },
+                    placeholder = { Text("Buscar fuente...", color = NexaIceGray.copy(alpha = 0.6f)) },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = NexaBrightCyan,
@@ -1832,9 +1868,7 @@ private fun AllFontsGalleryDialog(
                         .fillMaxWidth()
                         .testTag("all_fonts_search_input")
                 )
-
                 Spacer(modifier = Modifier.height(12.dp))
-
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = 148.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),

@@ -24,9 +24,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.outlined.SmartDisplay
+import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -50,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.ui.theme.NexaBrightCyan
 import com.example.ui.theme.NexaDeepBlack
@@ -128,6 +134,7 @@ fun NexaTopBar(
     title: String,
     subtitle: String? = null,
     onBack: (() -> Unit)? = null,
+    showBrandWordmark: Boolean = false,
     actions: @Composable () -> Unit = {}
 ) {
     TopAppBar(
@@ -135,7 +142,10 @@ fun NexaTopBar(
             Column {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
                     color = NexaPureWhite,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -165,9 +175,14 @@ fun NexaTopBar(
                 }
             }
         },
-        actions = { actions() },
+        actions = {
+            actions()
+            if (showBrandWordmark) {
+                NexaBrandWordmark(modifier = Modifier.padding(end = 14.dp))
+            }
+        },
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = NexaVoidBlack.copy(alpha = 0.94f),
+            containerColor = NexaVoidBlack,
             titleContentColor = NexaPureWhite
         )
     )
@@ -308,65 +323,99 @@ fun WorkflowStepStrip(
     modifier: Modifier = Modifier
 ) {
     val steps = listOf(
-        1 to "Media",
+        1 to "Medios",
         2 to "Letra",
-        3 to "Sync",
-        4 to "Vista",
-        5 to "Export"
+        3 to "Sincronizar",
+        4 to "Vista previa",
+        5 to "Exportar"
     )
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp)
+            .background(NexaVoidBlack)
     ) {
-        steps.forEach { (index, label) ->
-            val active = index == currentStep
-            val completed = index < currentStep
-            val bg = when {
-                active -> NexaElectricBlue
-                completed -> NexaElectricBlueDark.copy(alpha = 0.4f)
-                else -> NexaSurfaceDark
-            }
-            val border = when {
-                active -> NexaBrightCyan
-                completed -> NexaElectricBlue.copy(alpha = 0.6f)
-                else -> NexaSurfaceBorder
-            }
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable { onStepClick(index) }
-                    .testTag("workflow_step_$index")
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = bg,
-                    border = BorderStroke(1.dp, border),
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            steps.forEach { (index, label) ->
+                val active = index == currentStep
+                val contentColor = if (active) NexaBrightCyan else NexaIceGray
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(38.dp)
+                        .weight(1f)
+                        .heightIn(min = 52.dp)
+                        .clickable { onStepClick(index) }
+                        .padding(top = 6.dp)
+                        .testTag("workflow_step_$index")
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 2.dp)
+                        modifier = Modifier.height(22.dp)
                     ) {
-                        Text(
-                            text = "$index.$label",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (active || completed) NexaPureWhite else NexaIceGray,
-                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        when (index) {
+                            1 -> Icon(
+                                imageVector = Icons.Outlined.VideoLibrary,
+                                contentDescription = label,
+                                tint = contentColor,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            2 -> Text(
+                                text = "Aa",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = contentColor,
+                                maxLines = 1
+                            )
+                            3 -> Icon(
+                                imageVector = Icons.Default.GraphicEq,
+                                contentDescription = label,
+                                tint = contentColor,
+                                modifier = Modifier.size(21.dp)
+                            )
+                            4 -> Icon(
+                                imageVector = Icons.Outlined.SmartDisplay,
+                                contentDescription = label,
+                                tint = contentColor,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            else -> Icon(
+                                imageVector = Icons.Default.FileUpload,
+                                contentDescription = label,
+                                tint = contentColor,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            letterSpacing = 0.sp
+                        ),
+                        color = contentColor,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(7.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(if (active) 0.86f else 0f)
+                            .height(2.5.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(if (active) NexaBrightCyan else Color.Transparent)
+                    )
                 }
             }
         }
+        HorizontalDivider(color = NexaSurfaceBorder.copy(alpha = 0.65f), thickness = 1.dp)
     }
 }
 

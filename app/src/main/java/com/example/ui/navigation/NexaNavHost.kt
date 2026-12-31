@@ -455,6 +455,8 @@ fun Nexa17App(
                             translationStatusMessage = translationStatus,
                             transcriptionStatusMessage = transcriptionStatus,
                             lyricsSearchState = lyricsSearchState,
+                            waveformPeaks = waveformPeaks,
+                            showWatermark = accountState.showNexaWatermark,
                             onBack = { navController.popBackStack() },
                             onStepNavigate = ::navigateToWorkflowStep,
                             onUpdateLyrics = viewModel::updateRawLyrics,
@@ -536,6 +538,7 @@ fun Nexa17App(
                         PreviewScreen(
                             project = current,
                             showWatermark = accountState.showNexaWatermark,
+                            waveformPeaks = waveformPeaks,
                             onBack = { navController.popBackStack() },
                             onStepNavigate = ::navigateToWorkflowStep,
                             onApplyPreset = viewModel::applySubtitlePreset,

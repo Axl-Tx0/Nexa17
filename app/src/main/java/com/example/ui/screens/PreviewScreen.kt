@@ -2,39 +2,54 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.CropFree
-import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Forward5
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay5
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.WaterDrop
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -43,38 +58,43 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.domain.model.AspectRatioFormat
 import com.example.domain.model.SubtitlePreset
 import com.example.domain.model.SubtitleStyle
 import com.example.domain.model.VideoFitMode
 import com.example.domain.model.VideoProject
-import com.example.engine.sync.SyncValidator
-import com.example.ui.components.NexaCard
-import com.example.ui.components.NexaPrimaryButton
+import com.example.ui.components.FullscreenVideoPreviewDialog
+import com.example.ui.components.NexaSegmentedToggle
+import com.example.ui.components.NexaStudioCtaButton
 import com.example.ui.components.NexaTopBar
 import com.example.ui.components.NexaVideoStage
-import com.example.ui.components.SectionHeader
+import com.example.ui.components.NexaWaveformBar
 import com.example.ui.components.WorkflowStepStrip
 import com.example.ui.components.formatClock
 import com.example.ui.components.rememberNexaDualPlayer
 import com.example.ui.theme.NexaBrightCyan
 import com.example.ui.theme.NexaElectricBlue
+import com.example.ui.theme.NexaHairlineBorder
 import com.example.ui.theme.NexaIceGray
 import com.example.ui.theme.NexaPureWhite
-import com.example.ui.theme.NexaSurfaceBorder
-import com.example.ui.theme.NexaSurfaceElevated
+import com.example.ui.theme.NexaSurfaceDark
 import com.example.ui.theme.NexaVoidBlack
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PreviewScreen(
     project: VideoProject,
     showWatermark: Boolean = false,
+    waveformPeaks: List<Float> = emptyList(),
     onBack: () -> Unit,
     onStepNavigate: (Int) -> Unit,
     onApplyPreset: (SubtitlePreset) -> Unit,
@@ -93,8 +113,9 @@ fun PreviewScreen(
     var currentPosMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(project.effectiveDurationMs) }
     var isPlaying by remember { mutableStateOf(false) }
-    var showInlineStyleEditor by remember { mutableStateOf(false) }
+    var showSettingsSheet by remember { mutableStateOf(false) }
     var showSafeZones by remember { mutableStateOf(false) }
+    var showFullscreen by remember { mutableStateOf(false) }
 
     val playerController = rememberNexaDualPlayer(
         videoUri = project.videoUri,
@@ -112,103 +133,91 @@ fun PreviewScreen(
         }
     )
 
+    val safeDurationMs = durationMs.coerceAtLeast(1L)
+
     Scaffold(
         containerColor = NexaVoidBlack,
         topBar = {
-            NexaTopBar(
-                title = "Vista previa",
-                subtitle = buildString {
-                    append("${project.aspectRatio.ratioLabel} · ${project.subtitleStyle.preset.label}")
-                    if (project.isTrimmed) {
-                        append(" · Recortado")
-                    }
-                },
-                onBack = {
-                    playerController.pause()
-                    onBack()
-                },
-                actions = {
-                    if (!autoSaveEnabled) {
+            Column(modifier = Modifier.fillMaxWidth().background(NexaVoidBlack)) {
+                NexaTopBar(
+                    title = "Vista previa",
+                    showBrandWordmark = true,
+                    onBack = {
+                        playerController.pause()
+                        onBack()
+                    },
+                    actions = {
+                        if (!autoSaveEnabled) {
+                            IconButton(
+                                onClick = onManualSave,
+                                modifier = Modifier.testTag("preview_manual_save_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Save,
+                                    contentDescription = "Guardar proyecto",
+                                    tint = NexaBrightCyan
+                                )
+                            }
+                        }
                         IconButton(
-                            onClick = onManualSave,
-                            modifier = Modifier.testTag("preview_manual_save_button")
+                            onClick = {
+                                playerController.pause()
+                                onGoHome()
+                            },
+                            modifier = Modifier.testTag("preview_go_home_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Save,
-                                contentDescription = "Guardar proyecto",
-                                tint = NexaBrightCyan
+                                imageVector = Icons.Default.Home,
+                                contentDescription = stringResource(R.string.cd_go_home),
+                                tint = NexaPureWhite
                             )
                         }
                     }
-                    IconButton(
-                        onClick = { showSafeZones = !showSafeZones },
-                        modifier = Modifier.testTag("preview_toggle_safe_zones")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.CropFree,
-                            contentDescription = "Mostrar zonas seguras sociales",
-                            tint = if (showSafeZones) NexaBrightCyan else NexaPureWhite
-                        )
+                )
+                WorkflowStepStrip(
+                    currentStep = 4,
+                    onStepClick = {
+                        playerController.pause()
+                        onStepNavigate(it)
                     }
-                    IconButton(
-                        onClick = { showInlineStyleEditor = !showInlineStyleEditor },
-                        modifier = Modifier.testTag("preview_toggle_style_editor")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Tune,
-                            contentDescription = "Ajustar estilo en vivo",
-                            tint = if (showInlineStyleEditor) NexaBrightCyan else NexaPureWhite
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            playerController.pause()
-                            onGoHome()
-                        },
-                        modifier = Modifier.testTag("preview_go_home_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Home,
-                            contentDescription = stringResource(R.string.cd_go_home),
-                            tint = NexaPureWhite
-                        )
-                    }
-                }
-            )
+                )
+            }
         }
     ) { innerPadding ->
-        LazyColumn(
-            contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = innerPadding.calculateTopPadding() + 4.dp,
-                bottom = innerPadding.calculateBottomPadding() + 28.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(NexaVoidBlack)
-                .testTag("preview_screen")
+                .padding(top = innerPadding.calculateTopPadding())
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .testTag("preview_screen"),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item {
-                WorkflowStepStrip(currentStep = 4, onStepClick = {
-                    playerController.pause()
-                    onStepNavigate(it)
-                })
-            }
+            // Centered vertical/adaptive video preview stage matching Image 4
+            BoxWithConstraints(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                val targetRatio = when (project.aspectRatio) {
+                    AspectRatioFormat.VERTICAL_9_16 -> 9f / 16f
+                    AspectRatioFormat.SQUARE_1_1 -> 1f
+                    AspectRatioFormat.HORIZONTAL_16_9 -> 16f / 9f
+                }
+                val maxW = maxWidth
+                val maxH = maxHeight
+                val fitByHeightW = maxH * targetRatio
+                val stageW = if (fitByHeightW <= maxW) fitByHeightW else maxW
+                val stageH = stageW / targetRatio
 
-            // WYSIWYG Live Video + Synchronized Lyrics Stage
-            item {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.fillMaxWidth()
+                Box(
+                    modifier = Modifier
+                        .size(width = stageW, height = stageH)
+                        .clip(RoundedCornerShape(18.dp))
+                        .testTag("preview_video_stage")
                 ) {
-                    val stageWidthLimit = when (project.aspectRatio) {
-                        AspectRatioFormat.VERTICAL_9_16 -> 270.dp
-                        AspectRatioFormat.SQUARE_1_1 -> 330.dp
-                        AspectRatioFormat.HORIZONTAL_16_9 -> 540.dp
-                    }
                     NexaVideoStage(
                         videoPlayer = playerController.videoPlayer,
                         hasVideo = project.videoUri != null,
@@ -226,212 +235,323 @@ fun PreviewScreen(
                             onUpdateStyle { it.copy(verticalOffsetPercent = yPct) }
                         },
                         modifier = Modifier
-                            .widthIn(max = stageWidthLimit)
                             .fillMaxWidth()
-                            .testTag("preview_video_stage")
+                            .fillMaxHeight()
                     )
-                    if (project.videoUri != null) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(top = 4.dp)
-                        ) {
-                            VideoFitMode.entries.forEach { mode ->
-                                val active = project.videoFitMode == mode
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = if (active) NexaElectricBlue.copy(alpha = 0.28f) else NexaSurfaceElevated,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (active) NexaBrightCyan else NexaSurfaceBorder
-                                    ),
-                                    onClick = { onUpdateVideoFitMode(mode) },
-                                    modifier = Modifier.testTag("preview_fit_${mode.name}")
-                                ) {
-                                    Text(
-                                        text = mode.label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (active) NexaBrightCyan else NexaIceGray,
-                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                    )
-                                }
-                            }
-                        }
+
+                    // Aspect ratio pill top-left matching Image 4
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color(0xB805070B),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(10.dp)
+                            .clickable { showSettingsSheet = true }
+                    ) {
+                        Text(
+                            text = project.aspectRatio.ratioLabel,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = NexaPureWhite,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
                     }
-                    Text(
-                        text = if (showSafeZones) {
-                            "Guía TikTok/Reels activa · Arrastra el video arriba/abajo para mover la letra"
-                        } else {
-                            "Desliza verticalmente sobre el video para ajustar altura de subtítulos"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (showSafeZones) NexaBrightCyan else NexaIceGray.copy(alpha = 0.72f)
+
+                    // Fullscreen button bottom-right matching Image 4
+                    IconButton(
+                        onClick = { showFullscreen = true },
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(4.dp)
+                            .testTag("preview_fullscreen_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Fullscreen,
+                            contentDescription = "Pantalla completa",
+                            tint = NexaPureWhite,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+            }
+
+            // Fill / Blur segmented toggle matching Image 4
+            NexaSegmentedToggle(
+                leftLabel = "Llenar pantalla",
+                rightLabel = "Fondo borroso",
+                leftSelected = project.videoFitMode == VideoFitMode.CROP_FILL,
+                leftIcon = Icons.Default.Crop,
+                rightIcon = Icons.Default.WaterDrop,
+                leftTestTag = "preview_fit_${VideoFitMode.CROP_FILL.name}",
+                rightTestTag = "preview_fit_${VideoFitMode.FIT_BLUR_BACKDROP.name}",
+                onSelectLeft = { onUpdateVideoFitMode(VideoFitMode.CROP_FILL) },
+                onSelectRight = { onUpdateVideoFitMode(VideoFitMode.FIT_BLUR_BACKDROP) }
+            )
+
+            // Drag hint + right cyan settings button matching Image 4
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    imageVector = Icons.Default.SwapVert,
+                    contentDescription = null,
+                    tint = NexaBrightCyan,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (showSafeZones) {
+                        "Zonas seguras activas · Deslizá para mover"
+                    } else {
+                        "Deslizá para mover los subtítulos"
+                    },
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
+                    color = NexaPureWhite,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = { showSettingsSheet = true },
+                    modifier = Modifier.testTag("preview_toggle_style_editor")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Tune,
+                        contentDescription = "Ajustar estilo y formato",
+                        tint = NexaBrightCyan,
+                        modifier = Modifier.size(24.dp)
                     )
                 }
             }
 
-            // Playback Transport Controls + Scrubber
-            item {
-                NexaCard {
+            // Dark rounded transport + waveform card matching Image 4
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = NexaSurfaceDark,
+                border = BorderStroke(1.dp, NexaHairlineBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = SyncValidator.formatMs(currentPosMs),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = NexaBrightCyan
+                            text = formatClock(currentPosMs),
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = NexaPureWhite
                         )
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             IconButton(
-                                onClick = { playerController.seekTo((currentPosMs - 5_000L).coerceAtLeast(0L)) },
+                                onClick = {
+                                    playerController.seekTo((currentPosMs - 5_000L).coerceAtLeast(0L))
+                                },
                                 modifier = Modifier.testTag("preview_replay_5s")
                             ) {
-                                Icon(Icons.Default.Replay5, contentDescription = "Retroceder 5 segundos", tint = NexaPureWhite)
+                                Icon(
+                                    imageVector = Icons.Default.Replay5,
+                                    contentDescription = "Retroceder 5 segundos",
+                                    tint = NexaPureWhite,
+                                    modifier = Modifier.size(26.dp)
+                                )
                             }
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = NexaElectricBlue
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .size(46.dp)
+                                    .clip(CircleShape)
+                                    .background(NexaElectricBlue)
+                                    .clickable { playerController.togglePlayPause() }
+                                    .testTag("preview_play_pause_button")
                             ) {
-                                IconButton(
-                                    onClick = { playerController.togglePlayPause() },
-                                    modifier = Modifier.testTag("preview_play_pause_button")
-                                ) {
-                                    Icon(
-                                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                        contentDescription = if (isPlaying) "Pausar" else "Reproducir",
-                                        tint = NexaPureWhite
-                                    )
-                                }
+                                Icon(
+                                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                    contentDescription = if (isPlaying) "Pausar" else "Reproducir",
+                                    tint = NexaPureWhite,
+                                    modifier = Modifier.size(26.dp)
+                                )
                             }
                             IconButton(
                                 onClick = {
-                                    val target = (currentPosMs + 5_000L).coerceAtMost(durationMs.coerceAtLeast(currentPosMs))
+                                    val target = (currentPosMs + 5_000L).coerceAtMost(safeDurationMs)
                                     playerController.seekTo(target)
                                 },
                                 modifier = Modifier.testTag("preview_forward_5s")
                             ) {
-                                Icon(Icons.Default.Forward5, contentDescription = "Adelantar 5 segundos", tint = NexaPureWhite)
+                                Icon(
+                                    imageVector = Icons.Default.Forward5,
+                                    contentDescription = "Adelantar 5 segundos",
+                                    tint = NexaPureWhite,
+                                    modifier = Modifier.size(26.dp)
+                                )
                             }
                         }
                         Text(
-                            text = formatClock(durationMs),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = NexaIceGray
+                            text = formatClock(safeDurationMs),
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = NexaPureWhite
                         )
                     }
 
-                    Slider(
-                        value = if (durationMs > 0L) (currentPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f,
-                        onValueChange = { frac ->
-                            if (durationMs > 0L) {
-                                playerController.seekTo((frac * durationMs).toLong())
-                            }
-                        },
-                        colors = SliderDefaults.colors(
-                            thumbColor = NexaBrightCyan,
-                            activeTrackColor = NexaElectricBlue,
-                            inactiveTrackColor = NexaSurfaceBorder
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    // Interactive Phrase Jump Strip
-                    if (project.phrases.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        SectionHeader(
-                            title = "Línea de tiempo de frases",
-                            subtitle = "Toca cualquier frase para saltar directo a ese segundo"
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            itemsIndexed(project.phrases, key = { _, p -> p.id }) { idx, phrase ->
-                                val active = currentPosMs in phrase.startMs..phrase.endMs
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (active) NexaElectricBlue.copy(alpha = 0.28f) else NexaSurfaceElevated,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (active) NexaBrightCyan else NexaSurfaceBorder
-                                    ),
-                                    onClick = {
-                                        playerController.seekTo(phrase.startMs)
-                                        playerController.play()
-                                    }
-                                ) {
-                                    Column(
-                                        modifier = Modifier
-                                            .widthIn(min = 120.dp, max = 180.dp)
-                                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                                    ) {
-                                        Text(
-                                            text = "#${idx + 1} · ${SyncValidator.formatMs(phrase.startMs)}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (active) NexaBrightCyan else NexaIceGray
-                                        )
-                                        Text(
-                                            text = phrase.text,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = NexaPureWhite,
-                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (!phrase.translationText.isNullOrBlank() && project.subtitleStyle.showSpanishSubtitle) {
-                                            Text(
-                                                text = phrase.translationText,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = NexaBrightCyan.copy(alpha = 0.85f),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (showInlineStyleEditor) {
-                item {
-                    SubtitleStyleEditorCard(
-                        style = project.subtitleStyle,
-                        aspectRatio = project.aspectRatio,
-                        videoFitMode = project.videoFitMode,
-                        hasVideo = project.videoUri != null,
-                        onApplyPreset = onApplyPreset,
-                        onUpdateStyle = onUpdateStyle,
-                        onUpdateAspectRatio = onUpdateAspectRatio,
-                        onUpdateVideoFitMode = onUpdateVideoFitMode,
-                        favoriteStyleIds = favoriteStyleIds,
-                        recentStyleIds = recentStyleIds,
-                        onToggleFavoriteStyle = onToggleFavoriteStyle,
-                        onRecordRecentStyle = onRecordRecentStyle,
+                    NexaWaveformBar(
+                        peaks = waveformPeaks,
+                        durationMs = safeDurationMs,
+                        currentPosMs = currentPosMs,
                         phrases = project.phrases,
-                        previewSampleLine = project.phrases.firstOrNull()?.text
-                            ?: "En tu mirada encontré la paz"
+                        showPlayheadDot = true,
+                        showContainerBorder = false,
+                        barHeight = 40.dp,
+                        onSeekTo = { playerController.seekTo(it) },
+                        modifier = Modifier.testTag("preview_waveform_bar")
                     )
                 }
             }
 
-            item {
-                NexaPrimaryButton(
-                    text = "CONTINUAR A EXPORTACIÓN MP4",
-                    icon = Icons.Default.Download,
-                    onClick = {
-                        playerController.pause()
-                        onProceedToExport()
-                    },
-                    testTagName = "preview_go_to_export_button",
+            // Bottom primary CTA matching Image 4
+            NexaStudioCtaButton(
+                text = "Ir a exportar MP4",
+                onClick = {
+                    playerController.pause()
+                    onProceedToExport()
+                },
+                testTagName = "preview_go_to_export_button"
+            )
+        }
+    }
+
+    // Bottom sheet containing Safe Zones, Aspect Ratio, and full SubtitleStyleEditorCard
+    if (showSettingsSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showSettingsSheet = false },
+            sheetState = sheetState,
+            containerColor = NexaSurfaceDark,
+            contentColor = NexaPureWhite
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 580.dp)
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 20.dp)
+            ) {
+                Text(
+                    text = "Ajustes de vista previa",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = NexaPureWhite
+                )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CropFree,
+                            contentDescription = null,
+                            tint = NexaBrightCyan,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = "Zonas seguras (TikTok / Reels)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = NexaPureWhite
+                        )
+                    }
+                    Switch(
+                        checked = showSafeZones,
+                        onCheckedChange = { showSafeZones = it },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = NexaPureWhite,
+                            checkedTrackColor = NexaElectricBlue
+                        ),
+                        modifier = Modifier.testTag("preview_toggle_safe_zones")
+                    )
+                }
+
+                Text("Formato de pantalla", style = MaterialTheme.typography.labelLarge, color = NexaPureWhite)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    AspectRatioFormat.entries.forEach { fmt ->
+                        FilterChip(
+                            selected = project.aspectRatio == fmt,
+                            onClick = { onUpdateAspectRatio(fmt) },
+                            label = { Text(fmt.ratioLabel) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = NexaHairlineBorder)
+
+                SubtitleStyleEditorCard(
+                    style = project.subtitleStyle,
+                    aspectRatio = project.aspectRatio,
+                    videoFitMode = project.videoFitMode,
+                    hasVideo = project.videoUri != null,
+                    onApplyPreset = onApplyPreset,
+                    onUpdateStyle = onUpdateStyle,
+                    onUpdateAspectRatio = onUpdateAspectRatio,
+                    onUpdateVideoFitMode = onUpdateVideoFitMode,
+                    favoriteStyleIds = favoriteStyleIds,
+                    recentStyleIds = recentStyleIds,
+                    onToggleFavoriteStyle = onToggleFavoriteStyle,
+                    onRecordRecentStyle = onRecordRecentStyle,
+                    phrases = project.phrases,
+                    previewSampleLine = project.phrases.firstOrNull()?.text ?: "Todo vuelve a brillar"
                 )
             }
         }
+    }
+
+    if (showFullscreen) {
+        FullscreenVideoPreviewDialog(
+            videoPlayer = playerController.videoPlayer,
+            hasVideo = project.videoUri != null,
+            aspectRatio = project.aspectRatio,
+            currentTimeMs = currentPosMs,
+            durationMs = safeDurationMs,
+            isPlaying = isPlaying,
+            phrases = project.phrases,
+            style = project.subtitleStyle,
+            showLyrics = true,
+            backgroundImageUri = project.backgroundImageUri,
+            fitMode = project.videoFitMode,
+            sourceVideoUri = project.videoUri,
+            showWatermark = showWatermark,
+            onTogglePlayPause = { playerController.togglePlayPause() },
+            onDismiss = { showFullscreen = false }
+        )
     }
 }
