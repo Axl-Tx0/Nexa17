@@ -22,6 +22,13 @@ val PlusJakartaSansFamily = FontFamily(
     Font(R.font.plus_jakarta_sans, FontWeight.Bold)
 )
 
+val InterFamily = FontFamily(
+    Font(R.font.inter, FontWeight.Normal),
+    Font(R.font.inter, FontWeight.Medium),
+    Font(R.font.inter, FontWeight.SemiBold),
+    Font(R.font.inter, FontWeight.Bold)
+)
+
 val OrbitronFamily = FontFamily(
     Font(R.font.orbitron, FontWeight.Normal),
     Font(R.font.orbitron, FontWeight.Bold)
