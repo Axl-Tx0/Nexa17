@@ -37,7 +37,9 @@ sealed interface AppUpdateState {
         val latestVersionCode: Int,
         val releaseNotes: String,
         val releaseUrl: String,
-        val isMandatory: Boolean = true
+        val isMandatory: Boolean = true,
+        val githubRepoSlug: String = "",
+        val releaseWarning: String = ""
     ) : AppUpdateState
 
     data class Error(val message: String) : AppUpdateState
@@ -207,10 +209,53 @@ object AppUpdateChecker {
         """^https://(?:www\.)?github\.com/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/releases/latest/download/([^/?#]+)$""",
         RegexOption.IGNORE_CASE
     )
+    private val githubTagDownloadAssetRegex = Regex(
+        """^https://(?:www\.)?github\.com/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/releases/download/([^/?#]+)/([^/?#]+)$""",
+        RegexOption.IGNORE_CASE
+    )
     private val versionedApkAssetRegex = Regex(
         """-v?\d+(?:\.\d+)+.*\.apk$""",
         RegexOption.IGNORE_CASE
     )
+
+    /**
+     * Extracts the GitHub release tag from `/releases/download/<tag>/...` or `/releases/tag/<tag>` URLs.
+     */
+    fun extractGithubReleaseTag(rawUrl: String): String? {
+        val safe = sanitizeHttpsUrl(rawUrl)
+        if (safe.isBlank()) return null
+        githubTagDownloadAssetRegex.find(safe)?.let { match ->
+            return match.groupValues[3].trim().takeIf { it.isNotBlank() }
+        }
+        githubReleasePageRegex.find(safe)?.let { match ->
+            return match.groupValues.getOrNull(3)?.trim()?.takeIf { it.isNotBlank() }
+        }
+        return null
+    }
+
+    /**
+     * Returns true when [rawUrl] is a GitHub release URL pinned to a tag strictly older than [targetVersionName].
+     */
+    fun isStaleGithubReleaseUrl(rawUrl: String, targetVersionName: String): Boolean {
+        val cleanTarget = targetVersionName.trim().removePrefix("v").removePrefix("V")
+        if (parseVersionNumbers(cleanTarget).isEmpty()) return false
+        val urlTag = extractGithubReleaseTag(rawUrl) ?: return false
+        if (parseVersionNumbers(urlTag).isEmpty()) return false
+        return isRemoteVersionNewer(urlTag, cleanTarget)
+    }
+
+    /**
+     * Human-readable Spanish explanation when a configured GitHub download URL lags behind [targetVersionName].
+     */
+    fun buildStaleReleaseWarning(rawUrl: String, targetVersionName: String): String {
+        val cleanTarget = targetVersionName.trim().removePrefix("v").removePrefix("V")
+        val staleTag = extractGithubReleaseTag(rawUrl)?.removePrefix("v")?.removePrefix("V")
+        return if (!staleTag.isNullOrBlank()) {
+            "El enlace configurado apunta a v$staleTag y el APK v$cleanTarget aún no está disponible en GitHub."
+        } else {
+            "El APK v$cleanTarget aún no está disponible en GitHub Releases."
+        }
+    }
 
     private fun extractDirectAssetUrl(releaseJson: JsonObject): String {
         val assets = releaseJson["assets"] as? JsonArray ?: return ""
@@ -244,26 +289,54 @@ object AppUpdateChecker {
 
     /**
      * Resolves a release URL (or GitHub repo slug) into a direct file download URL when possible,
-     * querying the GitHub Releases API if the URL points to a GitHub release web page or a
-     * generic `/releases/latest/download/...` alias (so downloads get unique versioned filenames).
+     * querying the GitHub Releases API when the URL points to a web page, a generic
+     * `/releases/latest/download/...` alias, or a pinned release tag strictly older than
+     * [targetVersionName] (never silently returning an older version APK).
      */
     suspend fun resolveDirectDownloadUrl(
         rawReleaseUrl: String,
         githubRepoSlug: String = "",
-        currentVersionName: String = "1.0"
+        currentVersionName: String = "1.0",
+        targetVersionName: String = ""
     ): String = withContext(Dispatchers.IO) {
         val normalized = normalizeDirectDownloadUrl(rawReleaseUrl)
+        val cleanTarget = targetVersionName.trim().removePrefix("v").removePrefix("V")
+        val hasSemanticTarget = parseVersionNumbers(cleanTarget).isNotEmpty()
+        val cleanSlug = normalizeRepoSlug(githubRepoSlug).orEmpty()
+
+        val tagAssetMatch = githubTagDownloadAssetRegex.find(normalized)
+        if (tagAssetMatch != null) {
+            val owner = tagAssetMatch.groupValues[1]
+            val repo = tagAssetMatch.groupValues[2]
+            val urlTag = tagAssetMatch.groupValues[3].trim()
+            val isStale = hasSemanticTarget &&
+                parseVersionNumbers(urlTag).isNotEmpty() &&
+                isRemoteVersionNewer(urlTag, cleanTarget)
+            if (!isStale) {
+                return@withContext normalized
+            }
+            val freshAsset = fetchGithubAssetForTarget(
+                slug = cleanSlug.ifBlank { "$owner/$repo" },
+                targetVersionName = cleanTarget,
+                currentVersionName = currentVersionName
+            )
+            return@withContext freshAsset
+        }
 
         githubLatestGenericAssetRegex.find(normalized)?.let { match ->
             val owner = match.groupValues[1]
             val repo = match.groupValues[2]
-            val resolvedAsset = fetchGithubReleaseAssetUrl("$owner/$repo", tag = "", currentVersionName = currentVersionName)
+            val repoSlug = cleanSlug.ifBlank { "$owner/$repo" }
+            val resolvedAsset = if (hasSemanticTarget) {
+                fetchGithubAssetForTarget(repoSlug, cleanTarget, currentVersionName)
+            } else {
+                fetchGithubReleaseAsset(repoSlug, tag = "", currentVersionName = currentVersionName).second
+            }
             if (resolvedAsset.isNotBlank()) return@withContext resolvedAsset
-            return@withContext normalized
+            return@withContext if (hasSemanticTarget) "" else normalized
         }
 
         if (normalized.endsWith(".apk", ignoreCase = true) ||
-            normalized.contains("/releases/download/", ignoreCase = true) ||
             normalized.contains("drive.google.com/uc?", ignoreCase = true) ||
             normalized.contains("dl=1", ignoreCase = true)
         ) {
@@ -275,25 +348,69 @@ object AppUpdateChecker {
             val owner = pageMatch.groupValues[1]
             val repo = pageMatch.groupValues[2]
             val tag = pageMatch.groupValues.getOrNull(3)?.trim().orEmpty()
-            val resolvedAsset = fetchGithubReleaseAssetUrl("$owner/$repo", tag, currentVersionName)
+            val repoSlug = "$owner/$repo"
+            val isStalePage = hasSemanticTarget &&
+                tag.isNotBlank() &&
+                parseVersionNumbers(tag).isNotEmpty() &&
+                isRemoteVersionNewer(tag, cleanTarget)
+            val resolvedAsset = if (isStalePage) {
+                fetchGithubAssetForTarget(cleanSlug.ifBlank { repoSlug }, cleanTarget, currentVersionName)
+            } else if (tag.isNotBlank()) {
+                fetchGithubReleaseAsset(repoSlug, tag, currentVersionName).second
+            } else if (hasSemanticTarget) {
+                fetchGithubAssetForTarget(repoSlug, cleanTarget, currentVersionName)
+            } else {
+                fetchGithubReleaseAsset(repoSlug, tag = "", currentVersionName = currentVersionName).second
+            }
             if (resolvedAsset.isNotBlank()) return@withContext resolvedAsset
+            if (isStalePage) return@withContext ""
         }
 
-        val cleanSlug = normalizeRepoSlug(githubRepoSlug).orEmpty()
         if (cleanSlug.isNotBlank()) {
-            val resolvedAsset = fetchGithubReleaseAssetUrl(cleanSlug, tag = "", currentVersionName = currentVersionName)
+            val resolvedAsset = if (hasSemanticTarget) {
+                fetchGithubAssetForTarget(cleanSlug, cleanTarget, currentVersionName)
+            } else {
+                fetchGithubReleaseAsset(cleanSlug, tag = "", currentVersionName = currentVersionName).second
+            }
             if (resolvedAsset.isNotBlank()) return@withContext resolvedAsset
         }
 
         if (normalized.isNotBlank()) return@withContext normalized
-        if (cleanSlug.isNotBlank()) "https://github.com/$cleanSlug/releases/latest" else ""
+        if (cleanSlug.isNotBlank() && !hasSemanticTarget) "https://github.com/$cleanSlug/releases/latest" else ""
     }
 
-    private fun fetchGithubReleaseAssetUrl(
+    private fun fetchGithubAssetForTarget(
+        slug: String,
+        targetVersionName: String,
+        currentVersionName: String
+    ): String {
+        val cleanTarget = targetVersionName.trim().removePrefix("v").removePrefix("V")
+        val candidateTags = if (cleanTarget.isNotBlank()) {
+            listOf("v$cleanTarget", cleanTarget)
+        } else {
+            emptyList()
+        }
+        for (tag in candidateTags) {
+            val (_, assetUrl) = fetchGithubReleaseAsset(slug, tag, currentVersionName)
+            if (assetUrl.isNotBlank()) return assetUrl
+        }
+        val (latestTag, latestAssetUrl) = fetchGithubReleaseAsset(slug, tag = "", currentVersionName = currentVersionName)
+        if (latestAssetUrl.isBlank()) return ""
+        if (cleanTarget.isNotBlank() &&
+            parseVersionNumbers(cleanTarget).isNotEmpty() &&
+            parseVersionNumbers(latestTag).isNotEmpty() &&
+            isRemoteVersionNewer(latestTag, cleanTarget)
+        ) {
+            return ""
+        }
+        return latestAssetUrl
+    }
+
+    private fun fetchGithubReleaseAsset(
         slug: String,
         tag: String,
         currentVersionName: String
-    ): String {
+    ): Pair<String, String> {
         val apiUrl = if (tag.isNotBlank()) {
             "https://api.github.com/repos/$slug/releases/tags/$tag"
         } else {
@@ -307,12 +424,17 @@ object AppUpdateChecker {
 
         return runCatching {
             httpClient.newCall(request).execute().use { response ->
-                if (response.code !in 200..299) return@runCatching ""
+                if (response.code !in 200..299) return@runCatching "" to ""
                 val bodyStr = response.body?.string().orEmpty()
-                if (bodyStr.isBlank()) return@runCatching ""
-                extractDirectAssetUrlFromReleaseJson(bodyStr)
+                if (bodyStr.isBlank()) return@runCatching "" to ""
+                val root = Json.parseToJsonElement(bodyStr).jsonObject
+                val resolvedTag = root["tag_name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    .ifBlank { root["name"]?.jsonPrimitive?.contentOrNull.orEmpty() }
+                    .trim()
+                val assetUrl = extractDirectAssetUrl(root)
+                resolvedTag to assetUrl
             }
-        }.getOrDefault("")
+        }.getOrDefault("" to "")
     }
 
     /**
@@ -360,7 +482,8 @@ object AppUpdateChecker {
                             latestVersionCode = if (docCode > 0) docCode else currentVersionCode + 1,
                             releaseNotes = docNotes.ifBlank { "Nueva actualización obligatoria disponible para NEXA17." },
                             releaseUrl = resolvedUrl,
-                            isMandatory = docMandatory
+                            isMandatory = docMandatory,
+                            githubRepoSlug = docSlug
                         )
                     )
                 } else {
@@ -448,11 +571,13 @@ object AppUpdateChecker {
                     val resolvedUrl = resolveDirectDownloadUrl(
                         rawReleaseUrl = ghState.releaseUrl.ifBlank { remoteUrl },
                         githubRepoSlug = resolvedGithubSlug,
-                        currentVersionName = currentVersionName
+                        currentVersionName = currentVersionName,
+                        targetVersionName = ghState.latestVersion
                     )
                     return@withContext ghState.copy(
                         releaseUrl = resolvedUrl,
-                        isMandatory = remoteMandatory
+                        isMandatory = remoteMandatory,
+                        githubRepoSlug = resolvedGithubSlug
                     )
                 }
             }
@@ -469,8 +594,14 @@ object AppUpdateChecker {
             val resolvedUrl = resolveDirectDownloadUrl(
                 rawReleaseUrl = remoteUrl,
                 githubRepoSlug = resolvedGithubSlug,
-                currentVersionName = currentVersionName
+                currentVersionName = currentVersionName,
+                targetVersionName = effectiveRemoteName
             )
+            val warning = if (resolvedUrl.isBlank() && isStaleGithubReleaseUrl(remoteUrl, effectiveRemoteName)) {
+                buildStaleReleaseWarning(remoteUrl, effectiveRemoteName)
+            } else {
+                ""
+            }
             return@withContext AppUpdateState.UpdateAvailable(
                 currentVersion = currentVersionName,
                 latestVersion = effectiveRemoteName,
@@ -483,7 +614,9 @@ object AppUpdateChecker {
                     }
                 },
                 releaseUrl = resolvedUrl,
-                isMandatory = remoteMandatory
+                isMandatory = remoteMandatory,
+                githubRepoSlug = resolvedGithubSlug,
+                releaseWarning = warning
             )
         }
 
@@ -519,8 +652,14 @@ object AppUpdateChecker {
         val resolvedDirectUrl = resolveDirectDownloadUrl(
             rawReleaseUrl = releaseUrl,
             githubRepoSlug = cleanSlug,
-            currentVersionName = cleanName
+            currentVersionName = cleanName,
+            targetVersionName = cleanName
         ).take(512)
+        if (resolvedDirectUrl.isBlank() && isStaleGithubReleaseUrl(releaseUrl, cleanName)) {
+            return@withContext Result.failure(
+                IllegalStateException(buildStaleReleaseWarning(releaseUrl, cleanName))
+            )
+        }
 
         runCatching {
             val dbId = appContext.getString(R.string.firestore_database_id)

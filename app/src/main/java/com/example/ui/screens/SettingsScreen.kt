@@ -60,6 +60,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -776,7 +777,10 @@ fun SettingsScreen(
                         }
                         is AppUpdateState.UpdateAvailable -> {
                             val cleanLatest = appUpdateState.latestVersion.removePrefix("v").removePrefix("V")
-                            val hasDownloadLink = appUpdateState.releaseUrl.isNotBlank() || settings.githubRepoSlug.isNotBlank()
+                            val effectiveSlug = appUpdateState.githubRepoSlug.ifBlank { settings.githubRepoSlug }
+                            val hasDownloadLink = appUpdateState.releaseUrl.isNotBlank() ||
+                                effectiveSlug.isNotBlank() ||
+                                appUpdateState.releaseWarning.isNotBlank()
                             Spacer(modifier = Modifier.height(10.dp))
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
@@ -803,6 +807,13 @@ fun SettingsScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = NexaPureWhite
                                     )
+                                    if (appUpdateState.releaseWarning.isNotBlank()) {
+                                        Text(
+                                            text = appUpdateState.releaseWarning,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = NexaErrorRed
+                                        )
+                                    }
                                     if (hasDownloadLink) {
                                         NexaPrimaryButton(
                                             text = if (isPreparingDownload) "INICIANDO DESCARGA..." else "DESCARGA DIRECTA · v$cleanLatest",
@@ -814,8 +825,9 @@ fun SettingsScreen(
                                                     downloadErrorMessage = null
                                                     val directUrl = AppUpdateChecker.resolveDirectDownloadUrl(
                                                         rawReleaseUrl = appUpdateState.releaseUrl,
-                                                        githubRepoSlug = settings.githubRepoSlug,
-                                                        currentVersionName = BuildConfig.VERSION_NAME
+                                                        githubRepoSlug = effectiveSlug,
+                                                        currentVersionName = BuildConfig.VERSION_NAME,
+                                                        targetVersionName = appUpdateState.latestVersion
                                                     )
                                                     isPreparingDownload = false
                                                     if (directUrl.isNotBlank()) {
@@ -829,7 +841,13 @@ fun SettingsScreen(
                                                             downloadErrorMessage = "No se pudo abrir el navegador para iniciar la descarga."
                                                         }
                                                     } else {
-                                                        downloadErrorMessage = "No se encontró un enlace de descarga válido."
+                                                        downloadErrorMessage = appUpdateState.releaseWarning.ifBlank {
+                                                            if (AppUpdateChecker.isStaleGithubReleaseUrl(appUpdateState.releaseUrl, appUpdateState.latestVersion)) {
+                                                                AppUpdateChecker.buildStaleReleaseWarning(appUpdateState.releaseUrl, appUpdateState.latestVersion)
+                                                            } else {
+                                                                "El APK v$cleanLatest aún no está disponible en GitHub."
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             },
@@ -952,52 +970,73 @@ fun SettingsScreen(
                                         }
                                         is ApkUploadUiState.Ready -> {
                                             val meta = apkUploadState.apk
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .background(NexaSuccessGreen.copy(alpha = 0.14f))
-                                                    .border(
-                                                        1.dp,
-                                                        NexaSuccessGreen.copy(alpha = 0.45f),
-                                                        RoundedCornerShape(10.dp)
-                                                    )
-                                                    .padding(horizontal = 10.dp, vertical = 8.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.CheckCircle,
-                                                    contentDescription = null,
-                                                    tint = NexaSuccessGreen,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(
-                                                        text = meta.originalFileName,
-                                                        style = MaterialTheme.typography.labelMedium,
-                                                        color = NexaPureWhite,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                    Text(
-                                                        text = "Detectado: v${meta.versionName} · Comp. ${meta.versionCode} · ${formatFileSize(meta.fileSizeBytes)}",
-                                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                                                        color = NexaIceGray
-                                                    )
-                                                }
-                                                IconButton(
-                                                    onClick = onClearSelectedApk,
+                                            val isOlderOrSameAsInstalled = !AppUpdateChecker.isRemoteVersionNewer(
+                                                installedVersionName,
+                                                meta.versionName
+                                            ) && meta.versionCode.toLong() <= installedVersionCode
+                                            val typedMismatch = AppUpdateChecker.isRemoteVersionNewer(
+                                                meta.versionName,
+                                                adminVersionNameDraft
+                                            )
+                                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                                     modifier = Modifier
-                                                        .size(32.dp)
-                                                        .testTag("settings_admin_clear_apk_button")
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(NexaSuccessGreen.copy(alpha = 0.14f))
+                                                        .border(
+                                                            1.dp,
+                                                            NexaSuccessGreen.copy(alpha = 0.45f),
+                                                            RoundedCornerShape(10.dp)
+                                                        )
+                                                        .padding(horizontal = 10.dp, vertical = 8.dp)
                                                 ) {
                                                     Icon(
-                                                        imageVector = Icons.Default.Close,
-                                                        contentDescription = "Quitar APK seleccionado",
-                                                        tint = NexaIceGray,
-                                                        modifier = Modifier.size(16.dp)
+                                                        imageVector = Icons.Default.CheckCircle,
+                                                        contentDescription = null,
+                                                        tint = NexaSuccessGreen,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = meta.originalFileName,
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            color = NexaPureWhite,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            text = "Detectado: v${meta.versionName} · Comp. ${meta.versionCode} · ${formatFileSize(meta.fileSizeBytes)}",
+                                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                                            color = NexaIceGray
+                                                        )
+                                                    }
+                                                    IconButton(
+                                                        onClick = onClearSelectedApk,
+                                                        modifier = Modifier
+                                                            .size(32.dp)
+                                                            .testTag("settings_admin_clear_apk_button")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Close,
+                                                            contentDescription = "Quitar APK seleccionado",
+                                                            tint = NexaIceGray,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    }
+                                                }
+                                                if (isOlderOrSameAsInstalled || typedMismatch) {
+                                                    Text(
+                                                        text = if (typedMismatch) {
+                                                            "Atención: este APK es v${meta.versionName} interno. Cambiar el texto a v${adminVersionNameDraft.trim()} no actualiza el archivo."
+                                                        } else {
+                                                            "Atención: este APK es v${meta.versionName} (Comp. ${meta.versionCode}), no superior a la instalada (v$installedVersionName · Comp. $installedVersionCode). Verifica que sea el APK recién compilado."
+                                                        },
+                                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                                        color = NexaErrorRed
                                                     )
                                                 }
                                             }
@@ -1196,6 +1235,34 @@ fun SettingsScreen(
                                     .fillMaxWidth()
                                     .testTag("settings_admin_release_url")
                             )
+                            val staleAdminUrl = stagedApk == null &&
+                                AppUpdateChecker.isStaleGithubReleaseUrl(adminReleaseUrlDraft, adminVersionNameDraft)
+                            if (staleAdminUrl) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 4.dp)
+                                ) {
+                                    Text(
+                                        text = AppUpdateChecker.buildStaleReleaseWarning(
+                                            adminReleaseUrlDraft,
+                                            adminVersionNameDraft
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                        color = NexaErrorRed,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(onClick = { adminReleaseUrlDraft = "" }) {
+                                        Text(
+                                            text = "Limpiar",
+                                            color = NexaBrightCyan,
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                }
+                            }
                             Spacer(modifier = Modifier.height(8.dp))
                             OutlinedTextField(
                                 value = adminRepoSlugDraft,

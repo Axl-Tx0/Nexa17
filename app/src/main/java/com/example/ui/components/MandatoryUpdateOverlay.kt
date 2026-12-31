@@ -267,13 +267,24 @@ fun MandatoryUpdateBlockingOverlay(
                 }
             }
 
-            val feedbackText = localNotice ?: statusMessage
+            val feedbackText = localNotice ?: update.releaseWarning.takeIf { it.isNotBlank() } ?: statusMessage
             if (!feedbackText.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(12.dp))
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = NexaElectricBlue.copy(alpha = 0.18f),
-                    border = BorderStroke(1.dp, NexaBrightCyan.copy(alpha = 0.45f)),
+                    color = if (update.releaseWarning.isNotBlank() && localNotice == null) {
+                        NexaErrorRed.copy(alpha = 0.16f)
+                    } else {
+                        NexaElectricBlue.copy(alpha = 0.18f)
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (update.releaseWarning.isNotBlank() && localNotice == null) {
+                            NexaErrorRed.copy(alpha = 0.55f)
+                        } else {
+                            NexaBrightCyan.copy(alpha = 0.45f)
+                        }
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
@@ -288,6 +299,7 @@ fun MandatoryUpdateBlockingOverlay(
 
             Spacer(modifier = Modifier.height(20.dp))
 
+            val effectiveSlug = update.githubRepoSlug.ifBlank { githubRepoSlug }
             NexaPrimaryButton(
                 text = if (isPreparingDownload) "PREPARANDO DESCARGA..." else "DESCARGAR ACTUALIZACIÓN",
                 icon = if (update.releaseUrl.isNotBlank()) Icons.AutoMirrored.Filled.OpenInNew else Icons.Default.SystemUpdate,
@@ -298,8 +310,9 @@ fun MandatoryUpdateBlockingOverlay(
                         localNotice = null
                         val directUrl = AppUpdateChecker.resolveDirectDownloadUrl(
                             rawReleaseUrl = update.releaseUrl,
-                            githubRepoSlug = githubRepoSlug,
-                            currentVersionName = BuildConfig.VERSION_NAME
+                            githubRepoSlug = effectiveSlug,
+                            currentVersionName = BuildConfig.VERSION_NAME,
+                            targetVersionName = update.latestVersion
                         )
                         isPreparingDownload = false
                         if (directUrl.isNotBlank()) {
@@ -313,14 +326,20 @@ fun MandatoryUpdateBlockingOverlay(
                                 localNotice = "No se pudo abrir el navegador para iniciar la descarga."
                             }
                         } else {
-                            localNotice = "Aún no hay un enlace directo configurado. Pide al administrador publicar el link o repo GitHub."
+                            localNotice = update.releaseWarning.ifBlank {
+                                if (AppUpdateChecker.isStaleGithubReleaseUrl(update.releaseUrl, update.latestVersion)) {
+                                    AppUpdateChecker.buildStaleReleaseWarning(update.releaseUrl, update.latestVersion)
+                                } else {
+                                    "Aún no hay un enlace válido para v${cleanVersionTag(update.latestVersion)}. Pide al administrador subir el APK v${cleanVersionTag(update.latestVersion)} a GitHub."
+                                }
+                            }
                         }
                     }
                 },
                 testTagName = "mandatory_update_download_button",
                 modifier = Modifier.fillMaxWidth()
             )
-            if (update.releaseUrl.isNotBlank() || githubRepoSlug.isNotBlank()) {
+            if (update.releaseUrl.isNotBlank() || effectiveSlug.isNotBlank()) {
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = "Al pulsar descargar, la descarga de la nueva versión empezará automáticamente en tu navegador.",

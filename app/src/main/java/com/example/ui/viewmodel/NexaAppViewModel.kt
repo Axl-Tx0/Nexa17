@@ -298,12 +298,25 @@ class NexaAppViewModel(
                     ).collect { remoteState ->
                         when (remoteState) {
                             is AppUpdateState.UpdateAvailable -> {
+                                val effectiveSlug = remoteState.githubRepoSlug.ifBlank { settings.value.githubRepoSlug }
                                 val resolvedUrl = AppUpdateChecker.resolveDirectDownloadUrl(
                                     rawReleaseUrl = remoteState.releaseUrl,
-                                    githubRepoSlug = settings.value.githubRepoSlug,
-                                    currentVersionName = BuildConfig.VERSION_NAME
+                                    githubRepoSlug = effectiveSlug,
+                                    currentVersionName = BuildConfig.VERSION_NAME,
+                                    targetVersionName = remoteState.latestVersion
                                 )
-                                val enriched = remoteState.copy(releaseUrl = resolvedUrl)
+                                val warning = if (resolvedUrl.isBlank() &&
+                                    AppUpdateChecker.isStaleGithubReleaseUrl(remoteState.releaseUrl, remoteState.latestVersion)
+                                ) {
+                                    AppUpdateChecker.buildStaleReleaseWarning(remoteState.releaseUrl, remoteState.latestVersion)
+                                } else {
+                                    ""
+                                }
+                                val enriched = remoteState.copy(
+                                    releaseUrl = resolvedUrl,
+                                    githubRepoSlug = effectiveSlug,
+                                    releaseWarning = warning
+                                )
                                 _appUpdateState.value = enriched
                                 settingsDataStore.saveMandatoryUpdateCache(enriched)
                             }
@@ -2559,6 +2572,17 @@ class NexaAppViewModel(
             val cleanSlug = AppUpdateChecker.normalizeRepoSlug(githubRepoSlug).orEmpty()
             if (cleanSlug.isNotBlank()) {
                 settingsDataStore.updateSettings { it.copy(githubRepoSlug = cleanSlug) }
+            }
+
+            val apkInternalVersion = readyState.apk.versionName.trim().removePrefix("v").removePrefix("V")
+            val typedVersion = versionName.trim().removePrefix("v").removePrefix("V")
+            if (apkInternalVersion.isNotBlank() && typedVersion.isNotBlank() &&
+                AppUpdateChecker.isRemoteVersionNewer(apkInternalVersion, typedVersion)
+            ) {
+                _apkUploadState.value = ApkUploadUiState.Error(
+                    "El APK seleccionado es v$apkInternalVersion (Comp. ${readyState.apk.versionCode}), anterior a v$typedVersion. Exporta e importa el APK v$typedVersion antes de subirlo."
+                )
+                return@launch
             }
 
             _apkUploadState.value = ApkUploadUiState.Uploading(3, "Preparando subida a GitHub...")
