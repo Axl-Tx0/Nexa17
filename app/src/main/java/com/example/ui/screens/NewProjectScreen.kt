@@ -1,9 +1,10 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -34,6 +35,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -47,6 +51,7 @@ import com.example.ui.components.NexaPrimaryButton
 import com.example.ui.components.NexaTopBar
 import com.example.ui.components.SectionHeader
 import com.example.ui.theme.NexaBrightCyan
+import com.example.ui.theme.NexaDeepBlack
 import com.example.ui.theme.NexaElectricBlue
 import com.example.ui.theme.NexaIceGray
 import com.example.ui.theme.NexaPureWhite
@@ -71,29 +76,31 @@ fun NewProjectScreen(
     var selectedPreset by remember { mutableStateOf(SubtitlePreset.KARAOKE) }
     var selectedQuality by remember { mutableStateOf(defaults.defaultQuality) }
 
-    Scaffold(
-        containerColor = NexaVoidBlack,
-        topBar = {
-            NexaTopBar(
-                title = "Nuevo proyecto",
-                subtitle = "Configuración inicial del video musical",
-                onBack = onBack
-            )
-        }
-    ) { innerPadding ->
-        LazyColumn(
-            contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = innerPadding.calculateTopPadding() + 12.dp,
-                bottom = innerPadding.calculateBottomPadding() + 28.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
-            modifier = Modifier
-                .fillMaxSize()
-                .background(NexaVoidBlack)
-                .testTag("new_project_screen")
-        ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        NewProjectAtmosphericBackground(modifier = Modifier.fillMaxSize())
+
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                NexaTopBar(
+                    title = "Nuevo proyecto",
+                    subtitle = "Configuración inicial del video musical",
+                    onBack = onBack
+                )
+            }
+        ) { innerPadding ->
+            LazyColumn(
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = innerPadding.calculateTopPadding() + 12.dp,
+                    bottom = innerPadding.calculateBottomPadding() + 28.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("new_project_screen")
+            ) {
             item {
                 NexaCard {
                     SectionHeader(
@@ -282,6 +289,68 @@ fun NewProjectScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
+            }
         }
+    }
+}
+
+@Composable
+private fun NewProjectAtmosphericBackground(modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        // Base deep black-to-navy studio gradient matching the reference mood
+        drawRect(
+            brush = Brush.verticalGradient(
+                colorStops = arrayOf(
+                    0.0f to NexaVoidBlack,
+                    0.30f to NexaDeepBlack,
+                    0.68f to NexaDeepBlack,
+                    1.0f to NexaVoidBlack
+                )
+            )
+        )
+
+        // Subtle electric-blue radial glow behind the upper workflow zone
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    NexaElectricBlue.copy(alpha = 0.22f),
+                    NexaElectricBlue.copy(alpha = 0.06f),
+                    Color.Transparent
+                ),
+                center = Offset(size.width * 0.14f, size.height * 0.24f),
+                radius = size.width * 0.85f
+            ),
+            radius = size.width * 0.85f,
+            center = Offset(size.width * 0.14f, size.height * 0.24f)
+        )
+
+        // Soft cyan atmospheric accent on the mid-right
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    NexaBrightCyan.copy(alpha = 0.14f),
+                    NexaBrightCyan.copy(alpha = 0.03f),
+                    Color.Transparent
+                ),
+                center = Offset(size.width * 0.90f, size.height * 0.56f),
+                radius = size.width * 0.78f
+            ),
+            radius = size.width * 0.78f,
+            center = Offset(size.width * 0.90f, size.height * 0.56f)
+        )
+
+        // Deep blue lower horizon glow framing the primary CTA button
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    NexaElectricBlue.copy(alpha = 0.18f),
+                    Color.Transparent
+                ),
+                center = Offset(size.width * 0.50f, size.height * 0.96f),
+                radius = size.width * 0.92f
+            ),
+            radius = size.width * 0.92f,
+            center = Offset(size.width * 0.50f, size.height * 0.96f)
+        )
     }
 }
